@@ -11,7 +11,8 @@
     "capture:ui": "node scripts/capture-ui.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "benchmark:kana-vision": "node scripts/prototypes/kana-vision-benchmark.mjs"
   },
   "dependencies": {
     "idb": "8.0.3"
