@@ -215,7 +215,7 @@ async function callModel(model, image, target) {
       'anthropic-version': '2023-06-01',
     }, {
       model: modelId,
-      max_tokens: 16,
+      max_tokens: 1024,
       messages: [{ role: 'user', content: [
         { type: 'text', text: prompt },
         { type: 'image', source: { type: 'base64', media_type: 'image/png', data: base64 } },
@@ -240,12 +240,13 @@ async function callModel(model, image, target) {
       authorization: `Bearer ${key}`,
     }, {
       model: modelId,
+      ...(modelId === 'gpt-6.2-astra' ? { reasoning: { effort: 'low' } } : {}),
       ...(modelId === 'gpt-6-luna' ? { reasoning: { effort: 'none' } } : {}),
       input: [{ role: 'user', content: [
         { type: 'input_text', text: prompt },
         { type: 'input_image', image_url: `data:image/png;base64,${base64}`, detail: 'high' },
       ] }],
-      max_output_tokens: modelId === 'gpt-6-luna' ? 128 : 16,
+      max_output_tokens: modelId === 'gpt-6-luna' ? 128 : 1024,
     });
   } else {
     const assetName = `kana-${crypto.randomUUID()}`;
@@ -421,13 +422,16 @@ async function main() {
   });
   const output = args.output || join(tmpdir(), `tegakko-kana-vision-${new Date().toISOString().replaceAll(':', '-')}.json`);
   await writeFile(output, `${JSON.stringify({ createdAt: new Date().toISOString(), sampleCount: samples.length, skippedModels, summary, results }, null, 2)}\n`, { mode: 0o600 });
-  process.stdout.write('\nSummary (against stored Self-grade; UNCLEAR/UNPARSED is not counted as direct accuracy):\n');
+  process.stdout.write('\nSummary (explicit benchmark labels override Self-grade; direct accuracy is correct determinate labels / determinate outputs, coverage is determinate outputs / successful calls):\n');
   for (const row of summary) {
     const accuracy = row.directAccuracy === null ? 'n/a' : `${(row.directAccuracy * 100).toFixed(1)}%`;
     const coverage = row.coverage === null ? 'n/a' : `${(row.coverage * 100).toFixed(1)}%`;
     process.stdout.write(`${row.provider}/${row.tier} ${row.model}: accuracy ${accuracy}, coverage ${coverage}, mean ${row.meanLatencyMs ?? 'n/a'} ms, est. $${row.estimatedCostUsd.toFixed(6)}, failures ${row.failed}\n`);
     process.stdout.write(`  Self-grade Correct: MATCH ${row.bySelfGrade.correct.accepted}, MISMATCH ${row.bySelfGrade.correct.rejected}, UNCLEAR ${row.bySelfGrade.correct.unclear}, UNPARSED ${row.bySelfGrade.correct.unparsed}; Missed: MATCH ${row.bySelfGrade.incorrect.accepted}, MISMATCH ${row.bySelfGrade.incorrect.rejected}, UNCLEAR ${row.bySelfGrade.incorrect.unclear}, UNPARSED ${row.bySelfGrade.incorrect.unparsed}\n`);
-    process.stdout.write(`  Reference labels: MATCH ${row.byReferenceVerdict.MATCH.samples}, MISMATCH ${row.byReferenceVerdict.MISMATCH.samples}, UNCLEAR ${row.byReferenceVerdict.UNCLEAR.samples}\n`);
+    for (const [expected, metrics] of Object.entries(row.byReferenceVerdict)) {
+      const counts = Object.entries(metrics.outputCounts).map(([verdict, count]) => `${verdict} ${count}`).join(', ');
+      process.stdout.write(`  Reference ${expected} (${metrics.samples}): ${counts}\n`);
+    }
   }
   process.stdout.write(`Skipped models (missing API key): ${skippedModels.length}\n`);
   process.stdout.write(`Results saved locally: ${output}\n`);
