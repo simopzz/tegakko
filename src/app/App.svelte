@@ -12,6 +12,7 @@
   import Settings from '../adapters/ui/Settings.svelte';
   import Sources from '../adapters/ui/Sources.svelte';
   import SessionSummary from '../adapters/ui/SessionSummary.svelte';
+  import BenchmarkCapture from '../adapters/ui/BenchmarkCapture.svelte';
   import History from '../adapters/ui/History.svelte';
   import TopBar from '../adapters/ui/TopBar.svelte';
   import { IdbSettingsRepository } from '../adapters/persistence/settings-repository';
@@ -22,6 +23,7 @@
   import { JsonProgressExporter } from '../adapters/io/json-progress-exporter';
   import { JsonProgressImporter } from '../adapters/io/json-progress-importer';
   import { IdbProgressReplacer } from '../adapters/persistence/progress-replacer';
+  import { IdbBenchmarkCaptureRepository } from '../adapters/persistence/benchmark-capture-repository';
   import type { InkSurface } from '../ports/ink-surface';
   import type { SessionRepository } from '../ports/session-repository';
   import {
@@ -44,6 +46,7 @@
   const attemptRepository = new IdbAttemptRepository();
   const tallyRepository = new IdbTallyRepository();
   const sessionRepository: SessionRepository = new IdbSessionRepository();
+  const benchmarkCaptureRepository = new IdbBenchmarkCaptureRepository();
   // The io adapter reads through the same repo instances as the rest of the
   // app -- it never imports `adapters/persistence` itself.
   const progressExporter = new JsonProgressExporter({
@@ -71,6 +74,12 @@
     const surface = new CanvasInkSurface({ colors: INK_COLORS });
     surface.setWidthPreset(widthPreset);
     return surface;
+  }
+
+  let benchmarkInkSurface: InkSurface | null = null;
+  function getBenchmarkInkSurface(): InkSurface {
+    benchmarkInkSurface ??= createInkSurfaceFactory();
+    return benchmarkInkSurface;
   }
 
   interface Props {
@@ -139,7 +148,8 @@
       // First Run never hard-blocks: an unreadable settings store just means
       // we fall back to showing First Run rather than skipping it silently,
       // and the ink width stays at its default.
-      screen = result.ok && result.value.penCheckShown ? 'scope-picker' : 'pen-check';
+      const captureMode = new URLSearchParams(window.location.search).get('screen') === 'benchmark-capture';
+      screen = captureMode ? 'benchmark-capture' : result.ok && result.value.penCheckShown ? 'scope-picker' : 'pen-check';
       if (result.ok) {
         widthPreset = result.value.widthPreset;
         idleTimeoutMs = result.value.idleTimeoutMs;
@@ -204,6 +214,13 @@
     screen = 'history';
   }
 
+  function handleBenchmarkCaptureExit(): void {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('screen');
+    window.history.replaceState(null, '', url);
+    screen = 'scope-picker';
+  }
+
   // History and Settings return to the screen that opened them. Sources is
   // opened from Settings and returns there.
   function handleBarBack(): void {
@@ -251,6 +268,8 @@
             ? { title: 'Sources', onBack: handleBarBack, focusTitle: true }
             : screen === 'settings'
               ? { title: 'Settings', onBack: handleBarBack }
+              : screen === 'benchmark-capture'
+                ? { title: 'Benchmark samples', onBack: handleBenchmarkCaptureExit }
               : { title: 'First run' },
   );
 
@@ -288,6 +307,8 @@
       />
     {:else if screen === 'sources'}
       <Sources />
+    {:else if screen === 'benchmark-capture'}
+      <BenchmarkCapture inkSurface={getBenchmarkInkSurface()} repository={benchmarkCaptureRepository} />
     {:else if screen === 'drill' && drillSession && inkSurface}
       <Drill {drillSession} {inkSurface} />
     {:else if screen === 'summary' && summary}

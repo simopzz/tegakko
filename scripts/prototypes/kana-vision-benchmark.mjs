@@ -39,13 +39,16 @@ const PROMPT = (target, script) =>
   'or UNCLEAR if there is not enough legible ink or you are uncertain. Do not explain.';
 
 function parseArgs(argv) {
-  const args = { input: undefined, limit: undefined, output: undefined };
+  const args = { input: undefined, labels: undefined, limit: undefined, balancedLimit: undefined, models: undefined, output: undefined };
   for (let i = 0; i < argv.length; i += 1) {
     const name = argv[i];
     const value = argv[i + 1];
     if (name === '--help' || name === '-h') args.help = true;
     else if (name === '--input' && value) { args.input = value; i += 1; }
+    else if (name === '--labels' && value) { args.labels = value; i += 1; }
     else if (name === '--limit' && value) { args.limit = Number(value); i += 1; }
+    else if (name === '--balanced-limit' && value) { args.balancedLimit = Number(value); i += 1; }
+    else if (name === '--models' && value) { args.models = value.split(',').map((model) => model.trim()).filter(Boolean); i += 1; }
     else if (name === '--output' && value) { args.output = value; i += 1; }
     else throw new Error(`Unknown or incomplete argument: ${name}`);
   }
@@ -54,7 +57,7 @@ function parseArgs(argv) {
 
 function usage() {
   return [
-    'Usage: npm run benchmark:kana-vision -- --input <app-export.json> [--limit 50] [--output <results.json>]',
+    'Usage: npm run benchmark:kana-vision -- --input <app-export.json> [--labels <attempt-labels.json>] [--limit 50 | --balanced-limit 8] [--models <id,id>] [--output <results.json>]',
     '',
     'Reads attempts with non-empty ink from a tegakko progress export. Set any provider keys locally:',
     '  ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, TYPESAFE_API_KEY',
@@ -64,6 +67,8 @@ function usage() {
     '  GEMINI_FLAGSHIP_MODEL, GEMINI_ECONOMY_MODEL',
     '  OPENAI_FLAGSHIP_MODEL, OPENAI_ECONOMY_MODEL, TYPESAFE_MODEL',
     '',
+    '--models accepts configured model IDs (after environment overrides). --balanced-limit selects equal Correct/Missed samples spread across the export order.',
+    '--labels optionally maps attempt IDs to MATCH, MISMATCH, or UNCLEAR; otherwise selfGrade supplies MATCH/MISMATCH.',
     'Each provider receives the target grapheme and a rendered PNG of the attempt ink.',
   ].join('\n');
 }
@@ -142,6 +147,33 @@ function resultText(payload, provider) {
   return '';
 }
 
+function responseDiagnostics(payload, provider, text) {
+  const excerpt = text.trim().slice(0, 240);
+  if (provider === 'anthropic') {
+    return { stopReason: payload.stop_reason ?? null, stopSequence: payload.stop_sequence ?? null, responseExcerpt: excerpt };
+  }
+  if (provider === 'gemini') {
+    return {
+      finishReason: payload.candidates?.[0]?.finishReason ?? null,
+      blockReason: payload.promptFeedback?.blockReason ?? null,
+      thoughtsTokenCount: payload.usageMetadata?.thoughtsTokenCount ?? null,
+      responseExcerpt: excerpt,
+    };
+  }
+  if (provider === 'openai') {
+    const outputs = payload.output ?? [];
+    return {
+      responseStatus: payload.status ?? null,
+      incompleteReason: payload.incomplete_details?.reason ?? null,
+      reasoningTokens: payload.usage?.output_tokens_details?.reasoning_tokens ?? null,
+      outputTypes: outputs.map((item) => item.type).filter(Boolean),
+      refusalPresent: outputs.some((item) => item.content?.some((part) => part.type === 'refusal')),
+      responseExcerpt: excerpt,
+    };
+  }
+  return { answerChoice: payload.answers?.grade?.choice ?? null };
+}
+
 function parseVerdict(text) {
   const match = text.trim().match(/\b(MISMATCH|MATCH|UNCLEAR)\b/i);
   return match?.[1]?.toUpperCase() ?? 'UNPARSED';
@@ -197,18 +229,23 @@ async function callModel(model, image, target) {
         { text: prompt },
         { inline_data: { mime_type: 'image/png', data: base64 } },
       ] }],
-      generationConfig: { maxOutputTokens: 16, temperature: 0 },
+      generationConfig: {
+        maxOutputTokens: 1024,
+        temperature: 0,
+        ...(modelId === 'gemini-4-hydrogen' ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+      },
     });
   } else if (model.provider === 'openai') {
     payload = await postJson('https://api.openai.com/v1/responses', {
       authorization: `Bearer ${key}`,
     }, {
       model: modelId,
+      ...(modelId === 'gpt-6-luna' ? { reasoning: { effort: 'none' } } : {}),
       input: [{ role: 'user', content: [
         { type: 'input_text', text: prompt },
         { type: 'input_image', image_url: `data:image/png;base64,${base64}`, detail: 'high' },
       ] }],
-      max_output_tokens: 16,
+      max_output_tokens: modelId === 'gpt-6-luna' ? 128 : 16,
     });
   } else {
     const assetName = `kana-${crypto.randomUUID()}`;
@@ -234,9 +271,10 @@ async function callModel(model, image, target) {
   }
 
   const elapsedMs = Math.round(performance.now() - startedAt);
+  const text = resultText(payload, model.provider);
   const verdict = model.provider === 'typesafe'
     ? String(payload.answers?.grade?.choice ?? 'UNPARSED').toUpperCase()
-    : parseVerdict(resultText(payload, model.provider));
+    : parseVerdict(text);
   const usage = usageFor(payload, model.provider);
   const inputCostUsd = usage.inputTokens === undefined || model.inputPrice === undefined
     ? undefined
@@ -244,7 +282,7 @@ async function callModel(model, image, target) {
   const outputCostUsd = usage.outputTokens === undefined || model.outputPrice === undefined
     ? undefined
     : usage.outputTokens * model.outputPrice / 1_000_000;
-  return { verdict, elapsedMs, ...usage, inputCostUsd, outputCostUsd };
+  return { verdict, elapsedMs, ...usage, inputCostUsd, outputCostUsd, diagnostics: responseDiagnostics(payload, model.provider, text) };
 }
 
 function expectedVerdict(selfGrade) {
@@ -254,15 +292,49 @@ function expectedVerdict(selfGrade) {
 function tally(rows) {
   const active = rows.filter((row) => row.status === 'ok');
   const determinate = active.filter((row) => row.verdict === 'MATCH' || row.verdict === 'MISMATCH');
+  const bySelfGrade = Object.fromEntries(['correct', 'incorrect'].map((grade) => {
+    const graded = rows.filter((row) => row.selfGrade === grade);
+    const gradeActive = graded.filter((row) => row.status === 'ok');
+    const accepted = gradeActive.filter((row) => row.verdict === 'MATCH').length;
+    const rejected = gradeActive.filter((row) => row.verdict === 'MISMATCH').length;
+    const unclear = gradeActive.filter((row) => row.verdict === 'UNCLEAR').length;
+    const unparsed = gradeActive.filter((row) => row.verdict === 'UNPARSED').length;
+    return [grade, {
+      samples: graded.length,
+      accepted,
+      rejected,
+      unclear,
+      unparsed,
+      failed: graded.filter((row) => row.status === 'error').length,
+      determinateCoverage: gradeActive.length === 0 ? null : (accepted + rejected) / gradeActive.length,
+    }];
+  }));
+  const byReferenceVerdict = Object.fromEntries(['MATCH', 'MISMATCH', 'UNCLEAR'].map((expected) => {
+    const expectedRows = rows.filter((row) => row.expected === expected);
+    const expectedActive = expectedRows.filter((row) => row.status === 'ok');
+    const outputCounts = Object.fromEntries(['MATCH', 'MISMATCH', 'UNCLEAR', 'UNPARSED'].map((verdict) => [
+      verdict,
+      expectedActive.filter((row) => row.verdict === verdict).length,
+    ]));
+    return [expected, {
+      samples: expectedRows.length,
+      outputCounts,
+      failed: expectedRows.filter((row) => row.status === 'error').length,
+      exactAccuracy: expectedActive.length === 0 ? null : outputCounts[expected] / expectedActive.length,
+    }];
+  }));
   return {
     calls: rows.length,
     succeeded: active.length,
     failed: rows.filter((row) => row.status === 'error').length,
     determinate: determinate.length,
     unclearOrUnparsed: active.length - determinate.length,
+    verdictCounts: Object.fromEntries(['MATCH', 'MISMATCH', 'UNCLEAR', 'UNPARSED'].map((verdict) => [verdict, active.filter((row) => row.verdict === verdict).length])),
     correctOnDeterminate: determinate.filter((row) => row.verdict === row.expected).length,
     directAccuracy: determinate.length === 0 ? null : determinate.filter((row) => row.verdict === row.expected).length / determinate.length,
     coverage: active.length === 0 ? null : determinate.length / active.length,
+    bySelfGrade,
+    byReferenceVerdict,
     meanLatencyMs: active.length === 0 ? null : Math.round(active.reduce((sum, row) => sum + row.elapsedMs, 0) / active.length),
     estimatedCostUsd: active.reduce((sum, row) => sum + (row.inputCostUsd ?? 0) + (row.outputCostUsd ?? 0), 0),
   };
@@ -273,25 +345,50 @@ async function main() {
   if (args.help) { process.stdout.write(`${usage()}\n`); return; }
   if (!args.input) throw new Error(`Missing --input.\n${usage()}`);
   if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1)) throw new Error('--limit must be a positive integer.');
+  if (args.balancedLimit !== undefined && (!Number.isInteger(args.balancedLimit) || args.balancedLimit < 2)) throw new Error('--balanced-limit must be an integer of at least 2.');
+  if (args.limit !== undefined && args.balancedLimit !== undefined) throw new Error('Use either --limit or --balanced-limit, not both.');
 
   const envelope = JSON.parse(await readFile(args.input, 'utf8'));
+  const labels = args.labels ? JSON.parse(await readFile(args.labels, 'utf8')) : envelope.benchmarkLabels ?? {};
+  if (!labels || Array.isArray(labels) || typeof labels !== 'object') throw new Error('--labels must be a JSON object mapping attempt IDs to MATCH, MISMATCH, or UNCLEAR.');
+  const invalidLabels = Object.entries(labels).filter(([, label]) => !['MATCH', 'MISMATCH', 'UNCLEAR'].includes(label));
+  if (invalidLabels.length > 0) throw new Error(`Invalid benchmark label for attempt ID ${invalidLabels[0][0]}; expected MATCH, MISMATCH, or UNCLEAR.`);
   let samples = usableAttempts(envelope);
   if (args.limit !== undefined) samples = samples.slice(0, args.limit);
+  if (args.balancedLimit !== undefined) {
+    const correct = samples.filter((sample) => sample.attempt.selfGrade === 'correct');
+    const incorrect = samples.filter((sample) => sample.attempt.selfGrade === 'incorrect');
+    const selectSpread = (group, count) => Array.from({ length: Math.min(count, group.length) }, (_, index) => {
+      const position = Math.floor(((index + 0.5) * group.length) / Math.min(count, group.length));
+      return group[position];
+    });
+    const correctCount = Math.ceil(args.balancedLimit / 2);
+    const incorrectCount = Math.floor(args.balancedLimit / 2);
+    samples = [...selectSpread(correct, correctCount), ...selectSpread(incorrect, incorrectCount)].sort((a, b) => a.index - b.index);
+  }
   if (samples.length === 0) throw new Error('No non-empty hiragana/katakana attempts with a valid selfGrade were found.');
 
-  const activeModels = MODELS.filter((model) => process.env[model.env]);
+  const keyedModels = MODELS.filter((model) => process.env[model.env]);
+  const activeModels = args.models
+    ? keyedModels.filter((model) => args.models.includes(process.env[model.modelEnv] || model.model))
+    : keyedModels;
+  if (args.models) {
+    const found = new Set(activeModels.map((model) => process.env[model.modelEnv] || model.model));
+    const unknown = args.models.filter((model) => !found.has(model));
+    if (unknown.length > 0) throw new Error(`Unknown or unkeyed model ID(s): ${unknown.join(', ')}`);
+  }
   const skippedModels = MODELS.filter((model) => !process.env[model.env]).map(({ provider, tier, model }) => ({ provider, tier, model, reason: 'API key is not set' }));
   if (activeModels.length === 0) throw new Error('No provider keys are set.\nSet at least one API key listed by --help.');
 
   const results = [];
-  process.stdout.write(`Samples: ${samples.length} (eligible non-empty kana attempts)\n`);
+  process.stdout.write(`Samples: ${samples.length} (eligible non-empty kana attempts; Correct ${samples.filter((sample) => sample.attempt.selfGrade === 'correct').length}, Missed ${samples.filter((sample) => sample.attempt.selfGrade === 'incorrect').length})\n`);
   process.stdout.write(`Models enabled: ${activeModels.map((model) => process.env[model.modelEnv] || model.model).join(', ')}\n`);
   process.stdout.write('Live calls send only each target grapheme and its rendered ink image.\n');
 
   for (const sample of samples) {
     const image = await imageFor(sample);
     const target = sample.target;
-    const expected = expectedVerdict(sample.attempt.selfGrade);
+    const expected = labels[sample.attempt.id] ?? expectedVerdict(sample.attempt.selfGrade);
     for (const model of activeModels) {
       const modelId = process.env[model.modelEnv] || model.model;
       const base = {
@@ -329,6 +426,8 @@ async function main() {
     const accuracy = row.directAccuracy === null ? 'n/a' : `${(row.directAccuracy * 100).toFixed(1)}%`;
     const coverage = row.coverage === null ? 'n/a' : `${(row.coverage * 100).toFixed(1)}%`;
     process.stdout.write(`${row.provider}/${row.tier} ${row.model}: accuracy ${accuracy}, coverage ${coverage}, mean ${row.meanLatencyMs ?? 'n/a'} ms, est. $${row.estimatedCostUsd.toFixed(6)}, failures ${row.failed}\n`);
+    process.stdout.write(`  Self-grade Correct: MATCH ${row.bySelfGrade.correct.accepted}, MISMATCH ${row.bySelfGrade.correct.rejected}, UNCLEAR ${row.bySelfGrade.correct.unclear}, UNPARSED ${row.bySelfGrade.correct.unparsed}; Missed: MATCH ${row.bySelfGrade.incorrect.accepted}, MISMATCH ${row.bySelfGrade.incorrect.rejected}, UNCLEAR ${row.bySelfGrade.incorrect.unclear}, UNPARSED ${row.bySelfGrade.incorrect.unparsed}\n`);
+    process.stdout.write(`  Reference labels: MATCH ${row.byReferenceVerdict.MATCH.samples}, MISMATCH ${row.byReferenceVerdict.MISMATCH.samples}, UNCLEAR ${row.byReferenceVerdict.UNCLEAR.samples}\n`);
   }
   process.stdout.write(`Skipped models (missing API key): ${skippedModels.length}\n`);
   process.stdout.write(`Results saved locally: ${output}\n`);
