@@ -23,6 +23,7 @@
   import TopBar from './TopBar.svelte';
 
   import type { AutoGrader } from '../../ports/auto-grader';
+  import { AUTO_GRADE_PRIVACY_NOTICE } from './auto-grade-privacy-copy';
 
   interface Props {
     /** The running session, created and owned by the practice module. */
@@ -205,6 +206,12 @@
     firstStrokeStartedAt = undefined;
   }
 
+  function strokeOrderMessage(verdict: StrokeOrderVerdict): string {
+    if (verdict === 'match') return 'Stroke order looks right.';
+    if (verdict === 'mismatch') return 'Stroke order differs; this hint does not affect the grade.';
+    return 'Stroke order could not be checked.';
+  }
+
   async function loadStrokeReferences(): Promise<{
     evaluateStrokeOrder: typeof import('../../domain/stroke-order')['evaluateStrokeOrder'];
     expectedStrokePaths: typeof import('../../domain/stroke-order')['expectedStrokePaths'];
@@ -316,15 +323,17 @@
     autoGradeBusy = true;
     autoGradeReason = null;
     try {
+      // Local references are available independently of the online result,
+      // so every Reveal shows replayable paths through loading and fallback.
+      const references = strokeOrderHintsEnabled ? await loadStrokeReferences() : null;
+      const strokeOrder = references ? references.evaluateStrokeOrder(card.grapheme, strokes) : 'unavailable';
+      localStrokeOrder = strokeOrder;
       const image = inkSurface.renderForGrading(strokes, cellCount);
       const response = await autoGrader.grade(card.grapheme, image);
       if (!response.ok) {
         autoGradeReason = response.error.message;
         return;
       }
-      const references = strokeOrderHintsEnabled ? await loadStrokeReferences() : null;
-      const strokeOrder = references ? references.evaluateStrokeOrder(card.grapheme, strokes) : 'unavailable';
-      localStrokeOrder = strokeOrder;
       autoGradeResult = { ...response.value.evaluation, strokeOrder };
       autoGradeRead = response.value.read;
     } catch (error) {
@@ -658,14 +667,14 @@
       {/if}
       {#if strokeOrderHintsEnabled}
         <span class="order-advisory">
-          {autoGradeResult.strokeOrder === 'match' ? 'Stroke order looks right.' : autoGradeResult.strokeOrder === 'mismatch' ? 'Stroke order differs; this hint does not affect the grade.' : 'Stroke order could not be checked.'}
+          {strokeOrderMessage(autoGradeResult.strokeOrder)}
         </span>
       {/if}
     </div>
   {/if}
   {#if revealed && strokeOrderHintsEnabled && card.script !== 'kanji' && !autoGradeResult}
     <p class="grade-status order-advisory" role="status" aria-live="polite">
-      {localStrokeOrder === 'match' ? 'Stroke order looks right.' : localStrokeOrder === 'mismatch' ? 'Stroke order differs; this hint does not affect the grade.' : 'Stroke order could not be checked.'}
+      {strokeOrderMessage(localStrokeOrder)}
     </p>
   {/if}
 
@@ -708,7 +717,7 @@
     <div class="privacy-scrim">
       <div class="privacy-dialog" role="alertdialog" aria-modal="true" aria-labelledby="privacy-heading" aria-describedby="privacy-description">
         <h2 id="privacy-heading">Before your first online check</h2>
-        <p id="privacy-description">Only the target kana reference and rendered attempt ink are sent through tegakko’s Worker to Anthropic; your account identity and attempt history are not sent. Cloudflare receives your IP address for abuse prevention; a keyed HMAC and request timestamps are kept for up to 24 hours. Anthropic’s commercial API is not used for model training by default; prompts and outputs may be retained for 30 days or longer where required by law or policy.</p>
+        <p id="privacy-description">{AUTO_GRADE_PRIVACY_NOTICE}</p>
         <div class="privacy-actions">
           <button type="button" class="btn btn--neutral" onclick={declinePrivacy}>Use manual grading</button>
           <button type="button" class="btn btn--primary" onclick={() => void acceptPrivacyAndCheck()}>Continue & Check</button>
@@ -793,8 +802,8 @@
   .stroke-preview { width: min(100%, 13rem); height: 3rem; overflow: visible; }
   .stroke-preview polyline { fill: none; stroke: var(--color-accent-deep); stroke-width: 0.025; stroke-linecap: round; stroke-linejoin: round; }
   .stroke-preview text { fill: var(--color-paper); stroke: var(--color-accent-deep); stroke-width: 0.012; paint-order: stroke; font-size: 12px; font-family: var(--font-body); text-anchor: middle; dominant-baseline: middle; }
-  .privacy-scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: var(--spacing-4); background: rgba(32, 30, 29, 0.38); }
-  .privacy-dialog { max-width: 34rem; padding: var(--spacing-5); border-radius: var(--radius-lg); background: var(--color-paper); box-shadow: 0 16px 40px rgb(0 0 0 / 18%); }
+  .privacy-scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: var(--spacing-4); background: var(--color-modal-scrim); }
+  .privacy-dialog { max-width: 34rem; padding: var(--spacing-5); border-radius: var(--radius-lg); background: var(--color-paper); box-shadow: 0 16px 40px var(--color-dialog-shadow); }
   .privacy-dialog h2 { margin: 0 0 var(--spacing-2); font-family: var(--font-heading); color: var(--color-ink); }
   .privacy-dialog p { margin: 0; line-height: 1.55; color: var(--color-ink-muted); }
   .privacy-actions { display: flex; justify-content: flex-end; gap: var(--spacing-2); margin-top: var(--spacing-4); }

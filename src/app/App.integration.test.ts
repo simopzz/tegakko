@@ -344,6 +344,8 @@ describe('App integration', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Reveal & Check' }));
     expect(await screen.findByText(/could not connect/)).toBeTruthy();
     expect(document.querySelectorAll('.reference-cell')).toHaveLength(2);
+    expect(screen.getByRole('img', { name: 'Numbered expected stroke paths' }).querySelectorAll('polyline').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Replay stroke order' })).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Missed' }));
 
     const repository = new IdbAttemptRepository();
