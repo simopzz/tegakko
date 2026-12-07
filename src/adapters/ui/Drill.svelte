@@ -553,7 +553,7 @@
                 {#each expectedPaths as path, index (index)}
                   {#if replayStrokeNumber === null || index < replayStrokeNumber}
                     <polyline points={path.map(([x, y]) => `${x},${y}`).join(' ')} />
-                    <text x={path[0]?.[0]} y={path[0]?.[1]}>{index + 1}</text>
+                    <text x={path[0]?.[0]} y={path[0]?.[1]} font-size="0.055">{index + 1}</text>
                   {/if}
                 {/each}
               </svg>
@@ -801,7 +801,7 @@
   .stroke-reference { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--spacing-2); color: var(--color-ink-muted); font-size: 0.9rem; }
   .stroke-preview { width: min(100%, 13rem); height: 3rem; overflow: visible; }
   .stroke-preview polyline { fill: none; stroke: var(--color-accent-deep); stroke-width: 0.025; stroke-linecap: round; stroke-linejoin: round; }
-  .stroke-preview text { fill: var(--color-paper); stroke: var(--color-accent-deep); stroke-width: 0.012; paint-order: stroke; font-size: 12px; font-family: var(--font-body); text-anchor: middle; dominant-baseline: middle; }
+  .stroke-preview text { fill: var(--color-paper); stroke: var(--color-accent-deep); stroke-width: 0.012; paint-order: stroke; font-family: var(--font-body); text-anchor: middle; dominant-baseline: middle; }
   .privacy-scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: var(--spacing-4); background: var(--color-modal-scrim); }
   .privacy-dialog { max-width: 34rem; padding: var(--spacing-5); border-radius: var(--radius-lg); background: var(--color-paper); box-shadow: 0 16px 40px var(--color-dialog-shadow); }
   .privacy-dialog h2 { margin: 0 0 var(--spacing-2); font-family: var(--font-heading); color: var(--color-ink); }
