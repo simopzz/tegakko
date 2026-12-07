@@ -15,7 +15,6 @@ export interface Env {
   STRICT_LIMITER: DurableObjectNamespace;
   ANTHROPIC_API_KEY: string;
   RATE_LIMIT_HMAC_KEY: string;
-  GRADE_MODEL?: string;
 }
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -35,9 +34,37 @@ function json(data: unknown, status = 200, headers?: HeadersInit): Response {
 }
 
 function validImage(value: unknown): value is string {
-  return typeof value === 'string'
-    && /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
-    && value.length < MAX_BODY_BYTES;
+  if (typeof value !== 'string' || value.length >= MAX_BODY_BYTES) return false;
+  const match = value.match(/^data:(image\/(?:png|jpeg));base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/);
+  if (!match) return false;
+  try {
+    const bytes = Uint8Array.from(atob(match[2]!), (character) => character.charCodeAt(0));
+    if (match[1] === 'image/png') {
+      const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      if (bytes.length < 8 || !signature.every((byte, index) => bytes[index] === byte)) return false;
+      let offset = 8;
+      let hasHeader = false;
+      let hasImageData = false;
+      while (offset + 12 <= bytes.length) {
+        const chunkLength = new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0);
+        const chunkEnd = offset + 12 + chunkLength;
+        if (chunkEnd > bytes.length) return false;
+        const type = String.fromCharCode(...bytes.slice(offset + 4, offset + 8));
+        if (!hasHeader) {
+          if (type !== 'IHDR' || chunkLength !== 13) return false;
+          hasHeader = true;
+        }
+        if (type === 'IDAT') hasImageData = true;
+        if (type === 'IEND') return chunkLength === 0 && hasImageData && chunkEnd === bytes.length;
+        offset = chunkEnd;
+      }
+      return false;
+    }
+    return bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8
+      && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
+  } catch {
+    return false;
+  }
 }
 
 function decodeBase64DataUrl(dataUrl: string): { mediaType: string; data: string } {
@@ -80,7 +107,7 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: env.GRADE_MODEL || MODEL,
+        model: MODEL,
         max_tokens: 120,
         temperature: 0,
         system: 'You judge whether handwritten kana visually represents the expected grapheme. Ignore stroke order. Reply only JSON: {"verdict":"match"|"mismatch"|"unclear","read":string|null}. Use unclear if the image is ambiguous, incomplete, or does not show legible kana.',
@@ -97,7 +124,7 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
     const parsed = JSON.parse(text) as { verdict?: unknown; read?: unknown };
     if (!['match', 'mismatch', 'unclear'].includes(String(parsed.verdict))
       || (parsed.read !== null && typeof parsed.read !== 'string')) throw new Error('Malformed provider result');
-    return json({ status: 'graded', verdict: parsed.verdict, read: parsed.read, evaluator: { provider: 'anthropic', model: env.GRADE_MODEL || MODEL, version: '1' } });
+    return json({ status: 'graded', verdict: parsed.verdict, read: parsed.read, evaluator: { provider: 'anthropic', model: MODEL, version: '1' } });
   } catch {
     return json({ status: 'unavailable', reason: 'The handwriting check timed out or returned an unreadable result. Grade yourself for now.' }, 502);
   }

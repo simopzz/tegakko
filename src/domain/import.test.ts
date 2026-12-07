@@ -163,6 +163,42 @@ describe('validateImport', () => {
     });
   });
 
+  it('rejects auto-grade data on a blank attempt', () => {
+    const current = envelope();
+    const blank = attempts(current)[1]!;
+    blank.strokeCount = 0;
+    blank.strokes = [];
+    blank.autoGrade = {
+      verdict: 'match', strokeOrder: 'unavailable',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    };
+    blank.autoGradeChoice = 'accepted';
+
+    expectRejected(current, 'attempts[1].autoGrade');
+  });
+
+  it('rejects an auto-grade learner choice on a blank attempt without an evaluation', () => {
+    const current = envelope();
+    const blank = attempts(current)[1]!;
+    blank.strokeCount = 0;
+    blank.strokes = [];
+    blank.autoGradeChoice = 'manual';
+
+    expectRejected(current, 'attempts[1].autoGradeChoice');
+  });
+
+  it('rejects auto-grade data on a kanji attempt', () => {
+    const current = envelope();
+    attempts(current)[0]!.cardId = '日:kanji';
+    attempts(current)[0]!.autoGrade = {
+      verdict: 'match', strokeOrder: 'unavailable',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    };
+    attempts(current)[0]!.autoGradeChoice = 'accepted';
+
+    expectRejected(current, 'attempts[0].autoGrade');
+  });
+
   it('strips unknown extra fields at every level', () => {
     const env = envelope();
     env.extra = 'top';

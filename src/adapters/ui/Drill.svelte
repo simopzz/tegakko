@@ -245,6 +245,9 @@
     holdOnCard = false,
   ): void {
     if (!session.recordInteraction()) return;
+    // `$state` deeply proxies this evaluation. Pass and retain a plain
+    // immutable snapshot across the session boundary and into persistence.
+    const evaluation = autoGrade ? { ...autoGrade, evaluator: { ...autoGrade.evaluator } } : undefined;
     // A grade always persists an attempt, ink or not, reveal or not; the
     // writes are never awaited. Snapshot the graded card's state for Undo,
     // then advance immediately -- one tap per card, no "Next character".
@@ -255,7 +258,7 @@
       revealed,
       promptShownAt,
       firstStrokeStartedAt,
-      autoGrade,
+      autoGrade: evaluation,
       autoGradeChoice,
     });
     graded = {
@@ -266,7 +269,7 @@
       strokes: [...strokes],
       promptShownAt,
       firstStrokeStartedAt,
-      autoGrade,
+      autoGrade: evaluation,
       autoGradeChoice,
       autoGradeRead,
     };
@@ -278,6 +281,10 @@
     // close the session when the learner says so.
     if (session.isLastCard(queueIndex) || holdOnCard) return;
     queueIndex += 1;
+    resetPromptAfterAdvance();
+  }
+
+  function resetPromptAfterAdvance(): void {
     revealed = false;
     // The writing row re-grids for the new prompt's grapheme; the box
     // resize the inline style causes is picked up by the adapter's own
@@ -397,24 +404,7 @@
     graded = null;
     session.clearUndoable();
     queueIndex += 1;
-    revealed = false;
-    autoGradeResult = null;
-    autoGradeRead = null;
-    autoGradeReason = null;
-    localStrokeOrder = 'unavailable';
-    blankAutoGrade = false;
-    checkStarted = false;
-    replayStrokeNumber = null;
-    if (replayTimer !== undefined) window.clearTimeout(replayTimer);
-    replayTimer = undefined;
-    expectedPaths = null;
-    expectedStrokeTotal = null;
-    inkSurface.setCellCount(queue[queueIndex]!.grapheme.length);
-    inkSurface.clear();
-    hasInk = false;
-    strokes = [];
-    firstStrokeStartedAt = undefined;
-    promptShownAt = performance.now();
+    resetPromptAfterAdvance();
   }
 
   function replayExpectedStrokes(): void {

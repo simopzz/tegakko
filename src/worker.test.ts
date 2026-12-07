@@ -16,7 +16,7 @@ function environment(): Env {
 
 const validPayload = {
   grapheme: 'きゃ',
-  imageDataUrl: 'data:image/png;base64,AA==',
+  imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l0sAAAAASUVORK5CYII=',
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -26,7 +26,31 @@ describe('the Worker grading contract', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST', body: JSON.stringify({ grapheme: '学', imageDataUrl: 'data:image/png;base64,AA==' }),
+      method: 'POST', body: JSON.stringify({ grapheme: '学', imageDataUrl: validPayload.imageDataUrl }),
+    }), environment());
+    expect(response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects base64 that is syntactically valid but not an image before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify({ ...validPayload, imageDataUrl: 'data:image/png;base64,bm90LWltYWdl' }),
+    }), environment());
+    expect(response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a truncated PNG before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify({ ...validPayload, imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
     }), environment());
     expect(response.status).toBe(400);
     expect(fetch).not.toHaveBeenCalled();
@@ -74,6 +98,21 @@ describe('the Worker grading contract', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(env.STRICT_LIMITER.idFromName).toHaveBeenCalled();
     expect(env.STRICT_LIMITER.idFromName).not.toHaveBeenCalledWith('192.0.2.3');
+  });
+
+  it('always uses Claude Opus 5.5 even when an obsolete model override is supplied', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] }));
+    vi.stubGlobal('fetch', fetch);
+    const env = { ...environment(), GRADE_MODEL: 'claude-3-haiku' };
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    });
+    expect(JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)).model).toBe('claude-opus-5-5');
   });
 
   it('enforces a rolling limit of one hundred checks and prunes timestamps outside 24 hours', async () => {

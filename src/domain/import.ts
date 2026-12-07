@@ -170,7 +170,7 @@ function toAutoGrade(value: unknown, path: string): AutoGradeEvaluation {
 
 function toAttempt(value: unknown, path: string): Attempt {
   const source = record(value, path);
-  return {
+  const parsed: Attempt = {
     id: string(source.id, `${path}.id`),
     sessionId: string(source.sessionId, `${path}.sessionId`),
     cardId: cardId(source.cardId, `${path}.cardId`),
@@ -188,6 +188,12 @@ function toAttempt(value: unknown, path: string): Attempt {
       ? {}
       : { autoGradeChoice: oneOf(source.autoGradeChoice, AUTO_GRADE_CHOICES, `${path}.autoGradeChoice`) }),
   };
+  const card = CARDS.find((candidate) => candidate.cardId === parsed.cardId)!;
+  if ((parsed.autoGrade !== undefined || parsed.autoGradeChoice !== undefined)
+    && (card.script === 'kanji' || parsed.strokes.length === 0)) {
+    fail(`${path}.${parsed.autoGrade ? 'autoGrade' : 'autoGradeChoice'}`, 'absent for blank attempts and kanji cards');
+  }
+  return parsed;
 }
 
 /** Parses a scope's per-script entries. Absent scripts are unselected;

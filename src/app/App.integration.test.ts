@@ -356,6 +356,71 @@ describe('App integration', () => {
     });
   });
 
+  it('lets the learner manually grade an unclear kana result and persists the choice', async () => {
+    await new IdbSettingsRepository().save({
+      ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      status: 'graded', verdict: 'unclear', read: null,
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    })));
+    const surface = fakeInkSurface();
+    render(App, { inkSurfaceFactory: () => surface });
+    await screen.findByText('What would you like to write?');
+    await fireEvent.click(screen.getByRole('button', { name: 'Katakana' }));
+    await fireEvent.click(setPill('Hiragana', 'Base'));
+    await fireEvent.click(screen.getByRole('radio', { name: '10' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Start writing' }));
+    await screen.findByText(/1 \/ 10/);
+    await surface.landStroke();
+    await fireEvent.click(screen.getByRole('button', { name: 'Reveal & Check' }));
+
+    expect(await screen.findByText(/Couldn't tell which kana/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Correct' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Correct' }));
+    const repository = new IdbAttemptRepository();
+    await vi.waitFor(async () => {
+      const attempts = await repository.listAll();
+      expect(attempts.ok && attempts.value[0]).toMatchObject({
+        selfGrade: 'correct', autoGradeChoice: 'manual', autoGrade: {
+          verdict: 'unclear', evaluator: { model: 'claude-opus-5-5' },
+        },
+      });
+    });
+  });
+
+  it('checks one katakana yoon grapheme while keeping two writing cells', async () => {
+    await new IdbSettingsRepository().save({
+      ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({
+      status: 'graded', verdict: 'match', read: null,
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const context = {
+      fillStyle: '', strokeStyle: '', lineCap: '', lineJoin: '', lineWidth: 0,
+      fillRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==');
+    const surface = fakeInkSurface();
+    render(App, { inkSurfaceFactory: () => surface });
+    await screen.findByText('What would you like to write?');
+    await fireEvent.click(screen.getByRole('button', { name: 'Hiragana' }));
+    await fireEvent.click(setPill('Katakana', 'Base'));
+    await fireEvent.click(screen.getByRole('radio', { name: '10' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Start writing' }));
+    await screen.findByText(/1 \/ 10/);
+    expect(surface.cellCounts).toEqual([2]);
+    await surface.landStroke();
+    await fireEvent.click(screen.getByRole('button', { name: 'Reveal & Check' }));
+    expect(await screen.findByText(/Looks like/)).toBeTruthy();
+    expect(document.querySelectorAll('.reference-cell')).toHaveLength(2);
+    const payload = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as { grapheme: string };
+    expect(payload.grapheme).toMatch(/^[キシチニヒミリギジビピ][ャュョ]$/);
+  });
+
   it('announces the available and recently missed counts from stored miss tallies', async () => {
     // One heavily-missed hiragana card: above the average on the full
     // scope, gone entirely once the scope narrows past it.
@@ -412,6 +477,11 @@ describe('App integration', () => {
   });
 
   it('practises an N5 kanji end to end: pick, prompt, reveal, grade, Summary and History', async () => {
+    await new IdbSettingsRepository().save({
+      ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
+    });
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
     let surface = fakeInkSurface();
     render(App, {
       inkSurfaceFactory: () => {
@@ -448,11 +518,14 @@ describe('App integration', () => {
     expect(readings.includes('·')).toBe(target.onyomi.length > 0 && target.kunyomi.length > 0);
     expect(surface.cellCounts).toEqual([1]);
 
+    // Kana automation stays out of kanji practice even when enabled.
+    expect(screen.queryByRole('button', { name: 'Reveal & Check' })).toBeNull();
     // Reveal shows the kanji in the reference font, in one cell.
     await fireEvent.click(screen.getByRole('button', { name: 'Reveal' }));
     const referenceCells = document.querySelectorAll('.reference-cell');
     expect(referenceCells).toHaveLength(1);
     expect(referenceCells[0]?.textContent).toBe(target.grapheme);
+    expect(fetch).not.toHaveBeenCalled();
 
     // Miss counts work for kanji unchanged: a Missed grade increments the
     // card's lifetime tally.
