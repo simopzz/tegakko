@@ -12,5 +12,13 @@
   "durable_objects": {
     "bindings": [{ "name": "STRICT_LIMITER", "class_name": "StrictIpLimiter" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StrictIpLimiter"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StrictIpLimiter"] }],
+  "previews": {
+    "ratelimits": [
+      { "name": "APP_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+    ],
+    "durable_objects": {
+      "bindings": [{ "name": "STRICT_LIMITER", "class_name": "StrictIpLimiter" }]
+    }
+  },
 }
