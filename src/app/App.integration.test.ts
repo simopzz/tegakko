@@ -238,6 +238,124 @@ describe('App integration', () => {
     expect(cells[1]?.querySelector('.glyph')?.className).toContain('glyph--small');
   });
 
+  it('checks a kana after the privacy notice and persists the immutable verdict and accepted self-grade', async () => {
+    await new IdbSettingsRepository().save({
+      ...DEFAULT_SETTINGS,
+      penCheckShown: true,
+      autoGradeEnabled: true,
+      autoGradePrivacyAccepted: false,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({
+      status: 'graded', verdict: 'match', read: null,
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetch);
+    const context = {
+      fillStyle: '', strokeStyle: '', lineCap: '', lineJoin: '', lineWidth: 0,
+      fillRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==');
+
+    let surface = fakeInkSurface();
+    render(App, { inkSurfaceFactory: () => { surface = fakeInkSurface(); return surface; } });
+    await screen.findByText('What would you like to write?');
+    await fireEvent.click(screen.getByRole('button', { name: 'Katakana' }));
+    await fireEvent.click(setPill('Hiragana', 'Base'));
+    await fireEvent.click(screen.getByRole('radio', { name: '10' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Start writing' }));
+    expect(await screen.findByText(/1 \/ 10/)).toBeTruthy();
+
+    surface.landStroke();
+    await fireEvent.click(screen.getByRole('button', { name: 'Reveal & Check' }));
+    expect(await screen.findByRole('alertdialog', { name: 'Before your first online check' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue & Check' }));
+    expect(await screen.findByText(/Looks like/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Accept: Correct' }));
+
+    const repository = new IdbAttemptRepository();
+    await vi.waitFor(async () => {
+      const attempts = await repository.listAll();
+      expect(attempts.ok && attempts.value).toHaveLength(1);
+      if (attempts.ok) expect(attempts.value[0]).toMatchObject({
+        selfGrade: 'correct', autoGradeChoice: 'accepted',
+        autoGrade: {
+          verdict: 'match', strokeOrder: 'mismatch',
+          evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+        },
+      });
+    });
+    const posted = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(Object.keys(posted).sort()).toEqual(['grapheme', 'imageDataUrl']);
+    const savedSettings = await new IdbSettingsRepository().get();
+    expect(savedSettings.ok && savedSettings.value.autoGradePrivacyAccepted).toBe(true);
+  });
+
+  it('auto-misses a blank kana without sending ink and holds its revealed answer until Next', async () => {
+    await new IdbSettingsRepository().save({
+      ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response('unexpected', { status: 500 }));
+    vi.stubGlobal('fetch', fetch);
+    const surface = fakeInkSurface();
+    render(App, { inkSurfaceFactory: () => surface });
+    await screen.findByText('What would you like to write?');
+    await fireEvent.click(screen.getByRole('button', { name: 'Katakana' }));
+    await fireEvent.click(setPill('Hiragana', 'Base'));
+    await fireEvent.click(screen.getByRole('radio', { name: '10' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Start writing' }));
+    expect(await screen.findByText(/1 \/ 10/)).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Reveal & Check' }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(document.querySelectorAll('.reference-cell')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Next' })).toBeTruthy();
+    const repository = new IdbAttemptRepository();
+    await vi.waitFor(async () => {
+      const attempts = await repository.listAll();
+      expect(attempts.ok && attempts.value).toHaveLength(1);
+      if (attempts.ok) {
+        expect(attempts.value[0]?.selfGrade).toBe('incorrect');
+        expect(attempts.value[0]).not.toHaveProperty('autoGrade');
+        expect(attempts.value[0]).not.toHaveProperty('autoGradeChoice');
+      }
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText(/2 \/ 10/)).toBeTruthy();
+  });
+
+  it('keeps the reference visible and offers manual grading when the Worker is unreachable', async () => {
+    await new IdbSettingsRepository().save({
+      ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw new TypeError('offline'); });
+    vi.stubGlobal('fetch', fetch);
+    const surface = fakeInkSurface();
+    render(App, { inkSurfaceFactory: () => surface });
+    await screen.findByText('What would you like to write?');
+    await fireEvent.click(screen.getByRole('button', { name: 'Katakana' }));
+    await fireEvent.click(setPill('Hiragana', 'Base'));
+    await fireEvent.click(screen.getByRole('radio', { name: '10' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Start writing' }));
+    await screen.findByText(/1 \/ 10/);
+    surface.landStroke();
+    await fireEvent.click(screen.getByRole('button', { name: 'Reveal & Check' }));
+    expect(await screen.findByText(/could not connect/)).toBeTruthy();
+    expect(document.querySelectorAll('.reference-cell')).toHaveLength(2);
+    await fireEvent.click(screen.getByRole('button', { name: 'Missed' }));
+
+    const repository = new IdbAttemptRepository();
+    await vi.waitFor(async () => {
+      const attempts = await repository.listAll();
+      expect(attempts.ok && attempts.value).toHaveLength(1);
+      if (attempts.ok) {
+        expect(attempts.value[0]?.selfGrade).toBe('incorrect');
+        expect(attempts.value[0]?.autoGradeChoice).toBe('manual');
+        expect(attempts.value[0]).not.toHaveProperty('autoGrade');
+      }
+    });
+  });
+
   it('announces the available and recently missed counts from stored miss tallies', async () => {
     // One heavily-missed hiragana card: above the average on the full
     // scope, gone entirely once the scope narrows past it.
@@ -492,6 +610,7 @@ describe('App integration', () => {
     // Off-preset idle value: no idle segment may read as active.
     const settingsRepository = new IdbSettingsRepository();
     await settingsRepository.save({
+      ...DEFAULT_SETTINGS,
       widthPreset: 'subtle',
       idleTimeoutMs: 90_000,
       penCheckShown: true,
@@ -515,6 +634,7 @@ describe('App integration', () => {
     await vi.waitFor(async () => {
       const result = await settingsRepository.get();
       expect(result.ok && result.value).toEqual({
+        ...DEFAULT_SETTINGS,
         widthPreset: 'calligraphy',
         idleTimeoutMs: 600_000,
         penCheckShown: true,
@@ -525,6 +645,7 @@ describe('App integration', () => {
   it('arrow-keys the Settings pill groups, commits both controls, and feeds the try pad', async () => {
     const settingsRepository = new IdbSettingsRepository();
     await settingsRepository.save({
+      ...DEFAULT_SETTINGS,
       widthPreset: 'subtle',
       idleTimeoutMs: 300_000,
       penCheckShown: true,
@@ -583,6 +704,7 @@ describe('App integration', () => {
     await vi.waitFor(async () => {
       const result = await settingsRepository.get();
       expect(result.ok && result.value).toEqual({
+        ...DEFAULT_SETTINGS,
         widthPreset: 'expressive',
         idleTimeoutMs: 600_000,
         penCheckShown: true,
@@ -632,7 +754,7 @@ describe('App integration', () => {
       tallies: Array<{ cardId: string; missCount: number }>;
       sessions: Session[];
     };
-    expect(envelope.version).toBe(3);
+    expect(envelope.version).toBe(4);
     expect(envelope.tallies).toEqual([{ cardId: missed.cardId, missCount: 3 }]);
     expect(envelope.sessions).toEqual([stored]);
 

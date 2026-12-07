@@ -1,0 +1,100 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchHandler, StrictIpLimiter, type Env } from './worker';
+
+function environment(): Env {
+  return {
+    ASSETS: { fetch: vi.fn(async () => new Response('asset')) },
+    APP_RATE_LIMITER: { limit: vi.fn(async () => ({ success: true })) },
+    STRICT_LIMITER: {
+      idFromName: vi.fn(() => ({})),
+      get: vi.fn(() => ({ fetch: vi.fn(async () => Response.json({ allowed: true })) })),
+    },
+    ANTHROPIC_API_KEY: 'test-key',
+    RATE_LIMIT_HMAC_KEY: 'test-hmac-key',
+  };
+}
+
+const validPayload = {
+  grapheme: 'きゃ',
+  imageDataUrl: 'data:image/png;base64,AA==',
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('the Worker grading contract', () => {
+  it('rejects malformed or unsupported input before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', body: JSON.stringify({ grapheme: '学', imageDataUrl: 'data:image/png;base64,AA==' }),
+    }), environment());
+    expect(response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a request over one MiB before provider evaluation', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', body: 'x'.repeat(1_048_577), headers: { 'content-type': 'application/json' },
+    }), environment());
+    expect(response.status).toBe(413);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('returns a retryable rate-limit response before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const env = environment();
+    env.APP_RATE_LIMITER.limit = vi.fn(async () => ({ success: false }));
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), env);
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('60');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('returns only the parsed verdict and evaluator metadata', async () => {
+    const fetch = vi.fn(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"mismatch","read":"め"}' }] }));
+    vi.stubGlobal('fetch', fetch);
+    const env = environment();
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), env);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toEqual({
+      status: 'graded', verdict: 'mismatch', read: 'め',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    });
+    expect(JSON.stringify(body)).not.toContain('confidence');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(env.STRICT_LIMITER.idFromName).toHaveBeenCalled();
+    expect(env.STRICT_LIMITER.idFromName).not.toHaveBeenCalledWith('192.0.2.3');
+  });
+
+  it('enforces a rolling limit of one hundred checks and prunes timestamps outside 24 hours', async () => {
+    let timestamps: number[] = [];
+    const limiter = new StrictIpLimiter({
+      storage: {
+        transaction: async (callback) => callback({
+          get: async <T>() => timestamps as T,
+          put: async (_key, value) => { timestamps = value as number[]; },
+        }),
+      },
+    });
+    const now = Date.now();
+    for (let index = 0; index < 100; index++) {
+      const response = await limiter.fetch(new Request('https://limiter/check', { method: 'POST', body: String(now + index) }));
+      expect((await response.json()).allowed).toBe(true);
+    }
+    const denied = await limiter.fetch(new Request('https://limiter/check', { method: 'POST', body: String(now + 100) }));
+    expect((await denied.json()).allowed).toBe(false);
+    const afterWindow = await limiter.fetch(new Request('https://limiter/check', { method: 'POST', body: String(now + 86_400_101) }));
+    expect((await afterWindow.json()).allowed).toBe(true);
+    expect(timestamps.every((timestamp) => timestamp > now + 100 - 86_400_000)).toBe(true);
+  });
+});

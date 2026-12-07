@@ -1,7 +1,16 @@
 {
   "name": "tegakko",
   "compatibility_date": "2026-09-05",
+  "main": "src/worker.ts",
   "assets": {
-    "directory": "./dist"
-  }
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "ratelimits": [
+    { "name": "APP_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "STRICT_LIMITER", "class_name": "StrictIpLimiter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StrictIpLimiter"] }]
 }

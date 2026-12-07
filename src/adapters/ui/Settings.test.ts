@@ -79,6 +79,9 @@ const STORED: SettingsRecord = {
   widthPreset: 'subtle',
   idleTimeoutMs: 90_000,
   penCheckShown: true,
+  autoGradeEnabled: false,
+  strokeOrderHintsEnabled: true,
+  autoGradePrivacyAccepted: false,
 };
 
 function renderSettings(settings: FakeSettings, backup: FakeBackup = fakeBackup()): void {
@@ -86,12 +89,30 @@ function renderSettings(settings: FakeSettings, backup: FakeBackup = fakeBackup(
     settings,
     backup,
     onPresetChange: vi.fn(),
+    onAutoGradeChange: vi.fn(),
+    onStrokeOrderHintsChange: vi.fn(),
     onSources: vi.fn(),
     inkSurfaceFactory: () => fakeInkSurface(),
   });
 }
 
 describe('Settings', () => {
+  it('keeps online grading and local stroke hints as separate preferences', async () => {
+    const settings = fakeSettings(ok(STORED));
+    renderSettings(settings);
+    const online = await screen.findByRole('checkbox', { name: 'Use online kana grading' });
+    const hints = screen.getByRole('checkbox', { name: 'Show local stroke-order hints' });
+    expect((online as HTMLInputElement).checked).toBe(false);
+    expect((hints as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(/Cloudflare receives your IP address/)).toBeTruthy();
+
+    await fireEvent.click(online);
+    await fireEvent.click(hints);
+    await vi.waitFor(() => expect(settings.save).toHaveBeenCalledTimes(2));
+    expect(settings.save).toHaveBeenNthCalledWith(1, { ...STORED, autoGradeEnabled: true });
+    expect(settings.save).toHaveBeenNthCalledWith(2, { ...STORED, autoGradeEnabled: true, strokeOrderHintsEnabled: false });
+  });
+
   it('keeps exactly one segment active after a tap', async () => {
     renderSettings(fakeSettings(ok(STORED)));
 
@@ -111,6 +132,8 @@ describe('Settings', () => {
       settings,
       backup: fakeBackup(),
       onPresetChange,
+      onAutoGradeChange: vi.fn(),
+      onStrokeOrderHintsChange: vi.fn(),
       onSources: vi.fn(),
       inkSurfaceFactory: () => fakeInkSurface(),
     });
@@ -135,6 +158,8 @@ describe('Settings', () => {
       settings,
       backup: fakeBackup(),
       onPresetChange,
+      onAutoGradeChange: vi.fn(),
+      onStrokeOrderHintsChange: vi.fn(),
       onSources: vi.fn(),
       inkSurfaceFactory: () => fakeInkSurface(),
     });
@@ -261,9 +286,12 @@ describe('Settings', () => {
     // The second payload accumulates onto the first's record instead of
     // reverting it.
     expect(settings.save).toHaveBeenNthCalledWith(2, {
+      autoGradeEnabled: false,
+      autoGradePrivacyAccepted: false,
       widthPreset: 'calligraphy',
       idleTimeoutMs: 600_000,
       penCheckShown: true,
+      strokeOrderHintsEnabled: true,
     });
   });
 

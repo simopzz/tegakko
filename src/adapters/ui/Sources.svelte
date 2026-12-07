@@ -34,6 +34,34 @@
     </ul>
   </section>
 
+  <section class="source-section" aria-labelledby="kana-strokes-title">
+    <h2 class="section-title" id="kana-strokes-title">Kana stroke-order references</h2>
+    <p class="body">
+      Local stroke-order hints use median centerlines extracted from the Japanese kana SVGs in
+      animCJK. Only the centerlines for the kana practised in tegakko are included, and they are
+      used for advisory stroke hints; they never decide whether an attempt is correct. The kana
+      SVGs are distributed under the GNU Lesser General Public License version 3 or, at your option,
+      any later version (LGPL-3.0-or-later).
+    </p>
+    <ul class="links">
+      <li><a href="https://github.com/parsimonhi/animCJK">animCJK source repository</a></li>
+      <li><a href="https://github.com/parsimonhi/animCJK/blob/master/licenses/COPYING.txt">animCJK license and attribution terms</a></li>
+      <li><a href="https://www.gnu.org/licenses/lgpl-3.0.html">GNU LGPL v3</a></li>
+    </ul>
+  </section>
+
+  <section class="source-section" aria-labelledby="grading-privacy-title">
+    <h2 class="section-title" id="grading-privacy-title">Online grading privacy</h2>
+    <p class="body">
+      Online checks send the target kana and a rendered image of the learner's ink to tegakko's
+      Cloudflare Worker. Cloudflare receives the request IP address for abuse prevention; a keyed
+      HMAC and timestamps are retained for up to 24 hours. The Worker sends the image to Anthropic's
+      commercial API, which is not used for model training by default. Prompts and outputs may be
+      retained for 30 days or longer where required by law or policy. Online grading is off by
+      default and can be disabled in Settings.
+    </p>
+  </section>
+
   <section class="source-section" aria-labelledby="project-title">
     <h2 class="section-title" id="project-title">Project</h2>
     <p class="body">

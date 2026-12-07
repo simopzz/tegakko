@@ -128,6 +128,41 @@ describe('validateImport', () => {
     });
   });
 
+  it('imports version 3 attempts without inventing evaluation fields', () => {
+    const old = envelope();
+    old.version = 3;
+    for (const value of attempts(old)) {
+      delete value.autoGrade;
+      delete value.autoGradeChoice;
+    }
+    const result = validateImport(old);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.data.attempts[0]).not.toHaveProperty('autoGrade');
+    expect(result.value.data.attempts[0]).not.toHaveProperty('autoGradeChoice');
+  });
+
+  it('round-trips an immutable evaluation separately from the learner choice', () => {
+    const current = envelope();
+    attempts(current)[0]!.autoGrade = {
+      verdict: 'mismatch',
+      strokeOrder: 'unavailable',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    };
+    attempts(current)[0]!.autoGradeChoice = 'overridden';
+    const result = validateImport(current);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.data.attempts[0]).toMatchObject({
+      autoGrade: {
+        verdict: 'mismatch',
+        strokeOrder: 'unavailable',
+        evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+      },
+      autoGradeChoice: 'overridden',
+    });
+  });
+
   it('strips unknown extra fields at every level', () => {
     const env = envelope();
     env.extra = 'top';

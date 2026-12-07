@@ -34,12 +34,18 @@ function attempt(overrides: Partial<Attempt> = {}): Attempt {
         points: [{ x: 0.9, y: 0.1, pressure: 0.25 }],
       },
     ],
+    autoGrade: {
+      verdict: 'mismatch',
+      strokeOrder: 'match',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    },
+    autoGradeChoice: 'overridden',
     ...overrides,
   };
 }
 
 describe('toAttemptExport', () => {
-  it('keeps all 10 attempt fields and no others', () => {
+  it('keeps every attempt field and no others', () => {
     const exported = toAttemptExport(attempt());
 
     expect(Object.keys(exported).sort()).toEqual(
@@ -54,6 +60,8 @@ describe('toAttemptExport', () => {
         'revealUsed',
         'selfGrade',
         'strokes',
+        'autoGrade',
+        'autoGradeChoice',
       ].sort(),
     );
     expect(exported).toMatchObject({
@@ -66,6 +74,12 @@ describe('toAttemptExport', () => {
       strokeCount: 2,
       revealUsed: false,
       selfGrade: 'correct',
+      autoGrade: {
+        verdict: 'mismatch',
+        strokeOrder: 'match',
+        evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+      },
+      autoGradeChoice: 'overridden',
     });
   });
 
@@ -123,7 +137,7 @@ describe('buildExportEnvelope', () => {
     const envelope = buildExportEnvelope(tallies, [attempt()], sessions, now);
 
     expect(envelope.version).toBe(EXPORT_VERSION);
-    expect(EXPORT_VERSION).toBe(3);
+    expect(EXPORT_VERSION).toBe(4);
     expect(envelope.exportedAt).toBe('2026-09-23T12:34:56.789Z');
     expect(Object.keys(envelope).sort()).toEqual(
       ['version', 'exportedAt', 'tallies', 'attempts', 'sessions'].sort(),

@@ -7,7 +7,7 @@
 // narrowed here, field by field -- every record is rebuilt fresh, so any
 // unknown extra field is dropped rather than spread through into storage.
 
-import type { Attempt, SelfGrade } from './attempt';
+import type { Attempt, AutoGradeChoice, AutoGradeEvaluation, AutoGradeVerdict, SelfGrade, StrokeOrderVerdict } from './attempt';
 import { CARDS, type CardSet, type Script } from './cards';
 import { EXPORT_VERSION } from './export';
 import type { Stroke, StrokePoint } from './ink';
@@ -50,6 +50,9 @@ export function isInvalidImportError(error: unknown): boolean {
 }
 
 const SELF_GRADES: readonly SelfGrade[] = ['correct', 'incorrect'];
+const AUTO_GRADE_VERDICTS: readonly AutoGradeVerdict[] = ['match', 'mismatch', 'unclear'];
+const STROKE_ORDER_VERDICTS: readonly StrokeOrderVerdict[] = ['match', 'mismatch', 'unavailable'];
+const AUTO_GRADE_CHOICES: readonly AutoGradeChoice[] = ['accepted', 'overridden', 'manual'];
 const CLOSURE_REASONS: readonly ClosureReason[] = ['explicit', 'complete', 'inactivity'];
 const WIDTH_PRESETS: readonly WidthPreset[] = ['subtle', 'expressive', 'calligraphy'];
 const SCRIPTS: readonly Script[] = ['hiragana', 'katakana', 'kanji'];
@@ -151,6 +154,20 @@ function toStroke(value: unknown, path: string): Stroke {
   };
 }
 
+function toAutoGrade(value: unknown, path: string): AutoGradeEvaluation {
+  const source = record(value, path);
+  const evaluator = record(source.evaluator, `${path}.evaluator`);
+  return {
+    verdict: oneOf(source.verdict, AUTO_GRADE_VERDICTS, `${path}.verdict`),
+    strokeOrder: oneOf(source.strokeOrder, STROKE_ORDER_VERDICTS, `${path}.strokeOrder`),
+    evaluator: {
+      provider: string(evaluator.provider, `${path}.evaluator.provider`),
+      model: string(evaluator.model, `${path}.evaluator.model`),
+      version: string(evaluator.version, `${path}.evaluator.version`),
+    },
+  };
+}
+
 function toAttempt(value: unknown, path: string): Attempt {
   const source = record(value, path);
   return {
@@ -166,6 +183,10 @@ function toAttempt(value: unknown, path: string): Attempt {
     strokes: array(source.strokes, `${path}.strokes`).map((stroke, index) =>
       toStroke(stroke, `${path}.strokes[${index}]`),
     ),
+    ...(source.autoGrade === undefined ? {} : { autoGrade: toAutoGrade(source.autoGrade, `${path}.autoGrade`) }),
+    ...(source.autoGradeChoice === undefined
+      ? {}
+      : { autoGradeChoice: oneOf(source.autoGradeChoice, AUTO_GRADE_CHOICES, `${path}.autoGradeChoice`) }),
   };
 }
 
@@ -203,7 +224,9 @@ function toSession(value: unknown, path: string): Session {
 export function validateImport(input: unknown): Result<ValidatedImport> {
   try {
     const envelope = record(input, 'file');
-    if (envelope.version !== EXPORT_VERSION) fail('version', `${EXPORT_VERSION}`);
+    // v3 predates evaluation snapshots. Import it as-is so no result is
+    // fabricated; v2 and any unknown future format remain unsupported.
+    if (envelope.version !== 3 && envelope.version !== EXPORT_VERSION) fail('version', `3 or ${EXPORT_VERSION}`);
     const exportedAt = isoDate(envelope.exportedAt, 'exportedAt');
 
     const tallyIds = new Set<string>();

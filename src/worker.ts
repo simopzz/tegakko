@@ -1,0 +1,156 @@
+export interface RateBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+export type DurableObjectId = object;
+export interface DurableObjectStub { fetch(request: Request): Promise<Response> }
+export interface DurableObjectNamespace {
+  idFromName(name: string): DurableObjectId;
+  get(id: DurableObjectId): DurableObjectStub;
+}
+
+export interface Env {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  APP_RATE_LIMITER: RateBinding;
+  STRICT_LIMITER: DurableObjectNamespace;
+  ANTHROPIC_API_KEY: string;
+  RATE_LIMIT_HMAC_KEY: string;
+  GRADE_MODEL?: string;
+}
+
+const MAX_BODY_BYTES = 1_048_576;
+const MODEL = 'claude-opus-5-5';
+const GRAPHEMES = new Set([
+  ...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんがぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ',
+  ...'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポ',
+  ...['きしちにひみりぎじびぴ', 'キシチニヒミリギジビピ'].flatMap((row) => [...row].flatMap((base) => [...'ゃゅょ'].map((suffix) => `${base}${suffix}`))),
+  ...['きしちにひみりぎじびぴ', 'キシチニヒミリギジビピ'].flatMap((row) => [...row].flatMap((base) => [...'ャュョ'].map((suffix) => `${base}${suffix}`))),
+]);
+
+function json(data: unknown, status = 200, headers?: HeadersInit): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
+  });
+}
+
+function validImage(value: unknown): value is string {
+  return typeof value === 'string'
+    && /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+    && value.length < MAX_BODY_BYTES;
+}
+
+function decodeBase64DataUrl(dataUrl: string): { mediaType: string; data: string } {
+  const [, mediaType = '', data = ''] = dataUrl.match(/^data:(image\/(?:png|jpeg));base64,(.*)$/) ?? [];
+  return { mediaType, data };
+}
+
+async function hmacIp(ip: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(ip));
+  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function enforceLimits(request: Request, env: Env): Promise<Response | null> {
+  const ip = request.headers.get('CF-Connecting-IP');
+  if (!ip) return json({ status: 'unavailable', reason: 'The service could not verify this request.' }, 503);
+  if (!env.RATE_LIMIT_HMAC_KEY) return json({ status: 'unavailable', reason: 'The service is not configured for privacy-safe abuse prevention.' }, 503);
+  const approximate = await env.APP_RATE_LIMITER.limit({ key: ip });
+  if (!approximate.success) return json({ status: 'unavailable', reason: 'Too many checks. Try again shortly.' }, 429, { 'retry-after': '60' });
+  const digest = await hmacIp(ip, env.RATE_LIMIT_HMAC_KEY);
+  const strict = await env.STRICT_LIMITER.get(env.STRICT_LIMITER.idFromName(digest)).fetch(
+    new Request('https://limiter/check', { method: 'POST', body: String(Date.now()) }),
+  );
+  if (!strict.ok) return json({ status: 'unavailable', reason: 'The service could not check its usage limit.' }, 503);
+  const result = await strict.json() as { allowed?: unknown };
+  if (result.allowed !== true) return json({ status: 'unavailable', reason: 'Daily check limit reached. Try again tomorrow.' }, 429, { 'retry-after': '3600' });
+  return null;
+}
+
+async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promise<Response> {
+  if (!env.ANTHROPIC_API_KEY) return json({ status: 'unavailable', reason: 'The handwriting check is not configured.' }, 503);
+  const { mediaType, data } = decodeBase64DataUrl(imageDataUrl);
+  try {
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': env.ANTHROPIC_API_KEY,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: env.GRADE_MODEL || MODEL,
+        max_tokens: 120,
+        temperature: 0,
+        system: 'You judge whether handwritten kana visually represents the expected grapheme. Ignore stroke order. Reply only JSON: {"verdict":"match"|"mismatch"|"unclear","read":string|null}. Use unclear if the image is ambiguous, incomplete, or does not show legible kana.',
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: `Expected kana: ${grapheme}. Does the handwriting match this grapheme?` },
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data } },
+        ] }],
+      }),
+    });
+    if (!response.ok) return json({ status: 'unavailable', reason: response.status === 429 ? 'The handwriting service is busy. Grade yourself for now.' : 'The handwriting service could not check this attempt.' }, response.status === 429 ? 429 : 502, response.status === 429 ? { 'retry-after': '60' } : undefined);
+    const provider = await response.json() as { content?: Array<{ type?: string; text?: string }> };
+    const text = provider.content?.find((block) => block.type === 'text')?.text;
+    if (!text) throw new Error('Empty provider result');
+    const parsed = JSON.parse(text) as { verdict?: unknown; read?: unknown };
+    if (!['match', 'mismatch', 'unclear'].includes(String(parsed.verdict))
+      || (parsed.read !== null && typeof parsed.read !== 'string')) throw new Error('Malformed provider result');
+    return json({ status: 'graded', verdict: parsed.verdict, read: parsed.read, evaluator: { provider: 'anthropic', model: env.GRADE_MODEL || MODEL, version: '1' } });
+  } catch {
+    return json({ status: 'unavailable', reason: 'The handwriting check timed out or returned an unreadable result. Grade yourself for now.' }, 502);
+  }
+}
+
+export async function fetchHandler(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname !== '/api/grade') return env.ASSETS.fetch(request);
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { allow: 'POST' });
+  if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) return json({ error: 'request_too_large' }, 413);
+  let input: unknown;
+  try {
+    const body = await request.text();
+    if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) return json({ error: 'request_too_large' }, 413);
+    input = JSON.parse(body);
+  } catch {
+    return json({ error: 'invalid_json' }, 400);
+  }
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return json({ error: 'invalid_request' }, 400);
+  const body = input as Record<string, unknown>;
+  if (typeof body.grapheme !== 'string' || !GRAPHEMES.has(body.grapheme) || !validImage(body.imageDataUrl)) {
+    return json({ error: 'unsupported_or_malformed_request' }, 400);
+  }
+  const limitFailure = await enforceLimits(request, env);
+  if (limitFailure) return limitFailure;
+  return evaluate(body.imageDataUrl, body.grapheme, env);
+}
+
+export default { fetch: fetchHandler };
+
+interface DurableStorage {
+  transaction<T>(callback: (transaction: { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> }) => Promise<T>): Promise<T>;
+}
+interface DurableState { storage: DurableStorage }
+
+/** Stores only HMAC-keyed timestamps, pruned on every request to retain no
+ * per-address event after its rolling 24-hour limit window. */
+export class StrictIpLimiter {
+  constructor(private readonly state: DurableState) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const now = Number(await request.text());
+    const allowed = await this.state.storage.transaction(async (transaction) => {
+      const saved = await transaction.get<number[]>('timestamps') ?? [];
+      const active = saved.filter((timestamp) => timestamp > now - 86_400_000);
+      if (active.length >= 100) {
+        await transaction.put('timestamps', active);
+        return false;
+      }
+      active.push(now);
+      await transaction.put('timestamps', active);
+      return true;
+    });
+    return json({ allowed });
+  }
+}
