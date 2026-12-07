@@ -268,7 +268,9 @@ describe('App integration', () => {
 
     surface.landStroke();
     await fireEvent.click(screen.getByRole('button', { name: 'Reveal & Check' }));
-    expect(await screen.findByRole('alertdialog', { name: 'Before your first online check' })).toBeTruthy();
+    const privacyDialog = await screen.findByRole('alertdialog', { name: 'Before your first online check' });
+    expect(privacyDialog.textContent).toMatch(/only the target kana reference and rendered attempt ink are sent/i);
+    expect(privacyDialog.textContent).toMatch(/account identity and attempt history are not sent/i);
     await fireEvent.click(screen.getByRole('button', { name: 'Continue & Check' }));
     expect(await screen.findByText(/Looks like/)).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Accept: Correct' }));

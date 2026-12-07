@@ -419,7 +419,7 @@
         </label>
       {/if}
       <p class="body privacy-copy">
-        Before the first online check, tegakko sends the target kana and an image of your ink to its Cloudflare Worker. Cloudflare receives your IP address for abuse prevention; a keyed HMAC and request timestamps are kept for up to 24 hours. The Worker sends the image to Anthropic’s commercial API, which is not used for model training by default; prompts and outputs may be retained for 30 days or longer where required by law or policy.
+        Only the target kana reference and rendered attempt ink are sent through tegakko’s Worker to Anthropic; your account identity and attempt history are not sent. Cloudflare receives your IP address for abuse prevention; a keyed HMAC and request timestamps are kept for up to 24 hours. Anthropic’s commercial API is not used for model training by default; prompts and outputs may be retained for 30 days or longer where required by law or policy.
       </p>
       {#if gradingNote}<p class="note" role="status" aria-live="polite">{gradingNote}</p>{/if}
     </section>

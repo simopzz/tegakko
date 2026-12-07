@@ -22,6 +22,30 @@ const validPayload = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the Worker grading contract', () => {
+  it('rejects a cross-origin grading request before rate limiting or provider work', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const env = environment();
+    // Construct the Worker request shape directly because happy-dom treats
+    // Origin as a browser-controlled header when building a Request.
+    const request = {
+      url: 'https://app.test/api/grade',
+      method: 'POST',
+      headers: new Headers({
+        'content-type': 'application/json',
+        'CF-Connecting-IP': '192.0.2.3',
+        Origin: 'https://other.test',
+      }),
+      text: async () => JSON.stringify(validPayload),
+    } as Request;
+    expect(request.headers.get('Origin')).toBe('https://other.test');
+    const response = await fetchHandler(request, env);
+    expect(response.status).toBe(403);
+    expect(env.APP_RATE_LIMITER.limit).not.toHaveBeenCalled();
+    expect(env.STRICT_LIMITER.idFromName).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('rejects malformed or unsupported input before contacting the provider', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

@@ -247,7 +247,7 @@
     if (!session.recordInteraction()) return;
     // `$state` deeply proxies this evaluation. Pass and retain a plain
     // immutable snapshot across the session boundary and into persistence.
-    const evaluation = autoGrade ? { ...autoGrade, evaluator: { ...autoGrade.evaluator } } : undefined;
+    const evaluation = autoGrade ? $state.snapshot(autoGrade) : undefined;
     // A grade always persists an attempt, ink or not, reveal or not; the
     // writes are never awaited. Snapshot the graded card's state for Undo,
     // then advance immediately -- one tap per card, no "Next character".
@@ -708,7 +708,7 @@
     <div class="privacy-scrim">
       <div class="privacy-dialog" role="alertdialog" aria-modal="true" aria-labelledby="privacy-heading" aria-describedby="privacy-description">
         <h2 id="privacy-heading">Before your first online check</h2>
-        <p id="privacy-description">Tegakko sends the target kana and an image of your ink to its Cloudflare Worker. Cloudflare receives your IP address for abuse prevention; a keyed HMAC and request timestamps are kept for up to 24 hours. The Worker sends the image to Anthropic’s commercial API, which is not used for model training by default; prompts and outputs may be retained for 30 days or longer where required by law or policy.</p>
+        <p id="privacy-description">Only the target kana reference and rendered attempt ink are sent through tegakko’s Worker to Anthropic; your account identity and attempt history are not sent. Cloudflare receives your IP address for abuse prevention; a keyed HMAC and request timestamps are kept for up to 24 hours. Anthropic’s commercial API is not used for model training by default; prompts and outputs may be retained for 30 days or longer where required by law or policy.</p>
         <div class="privacy-actions">
           <button type="button" class="btn btn--neutral" onclick={declinePrivacy}>Use manual grading</button>
           <button type="button" class="btn btn--primary" onclick={() => void acceptPrivacyAndCheck()}>Continue & Check</button>

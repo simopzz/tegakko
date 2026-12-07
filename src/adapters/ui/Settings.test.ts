@@ -104,7 +104,9 @@ describe('Settings', () => {
     const hints = screen.getByRole('checkbox', { name: 'Show local stroke-order hints' });
     expect((online as HTMLInputElement).checked).toBe(false);
     expect((hints as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText(/Cloudflare receives your IP address/)).toBeTruthy();
+    const privacyCopy = screen.getByText(/Cloudflare receives your IP address/).textContent ?? '';
+    expect(privacyCopy).toMatch(/only the target kana reference and rendered attempt ink are sent/i);
+    expect(privacyCopy).toMatch(/account identity and attempt history are not sent/i);
 
     await fireEvent.click(online);
     await fireEvent.click(hints);

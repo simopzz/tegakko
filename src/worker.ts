@@ -133,6 +133,8 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
 export async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== '/api/grade') return env.ASSETS.fetch(request);
+  const origin = request.headers.get('Origin');
+  if (origin !== null && origin !== url.origin) return json({ error: 'cross_origin_request' }, 403);
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { allow: 'POST' });
   if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) return json({ error: 'request_too_large' }, 413);
   let input: unknown;
