@@ -36,7 +36,7 @@ mise run install
 mise run dev           # serves the app locally
 ```
 
-Other tasks: `mise run check` runs lint, typecheck and tests; `mise run build` builds the PWA into `dist/`.
+Other tasks: `mise run check` runs lint, typecheck and tests; `mise run build` builds the PWA into `.cloudflare/output/`.
 
 ## License
 

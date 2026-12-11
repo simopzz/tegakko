@@ -2,6 +2,7 @@
   "name": "tegakko",
   "compatibility_date": "2026-09-05",
   "assets": {
-    "directory": "./dist"
+    // Where the Cloudflare Vite plugin builds, for deploys that still run Wrangler.
+    "directory": "./.cloudflare/output/v1/workers/default/assets"
   }
 }

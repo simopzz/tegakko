@@ -13,7 +13,9 @@ concurrency:
 permissions:
   contents: read
 
-# Deploys aren't here: Cloudflare Workers Builds deploys every push on its own.
+# Deploys aren't here: Cloudflare Workers Builds deploys every push on its own,
+# running cf with the commands set in its settings. The dry run checks that the
+# build output is deployable.
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -31,4 +33,6 @@ jobs:
       - name: Check
         run: mise run check
       - name: Build
-        run: mise run build
+        run: npx cf build && npx cf deploy --prebuilt --dry-run
+        env:
+          CF_SEND_TELEMETRY: false
