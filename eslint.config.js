@@ -57,6 +57,7 @@ export default tseslint.config(
       'src/**/*.ts',
       'vite.config.ts',
       'vitest.config.ts',
+      'cloudflare.config.ts',
       'eslint.config.js',
       'eslint.config.test.ts',
     ],

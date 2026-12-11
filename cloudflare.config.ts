@@ -1,9 +1,8 @@
 import { defineConfig } from 'cf/config';
 
-// Assets-only Worker: the Cloudflare Vite plugin ships the build as static
-// assets, with no Worker script, bindings or routes. Compatibility date,
-// observability (off) and not-found handling (plain 404) match what ran
-// under Wrangler; change them in their own PRs.
+// Assets-only Worker: no Worker script, bindings or routes. Observability
+// and not-found handling are left unset on purpose (off, and a plain 404),
+// as the site has always run.
 export default defineConfig({
   worker: {
     name: 'tegakko',
