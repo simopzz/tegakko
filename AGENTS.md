@@ -10,7 +10,7 @@ Before writing code, list the domain decisions the issue leaves open (behaviour 
 
 Before every commit, run `mise run check`: everything CI runs but `build`, which CI also runs, so run `mise run build` too when a change could affect it. The pre-commit hook, which `mise install` turns on, runs `mise run check`. Commit before running `code-review`, which reads `HEAD`.
 
-Cloudflare Workers Builds deploys every push on its own; there is no manual deploy.
+Cloudflare Workers Builds deploys every push on its own; there is no manual deploy. Its build and deploy commands (`cf`) live in the Workers Builds settings, not in the repo: change them with `cf builds workers edit`.
 
 ## Where things are
 

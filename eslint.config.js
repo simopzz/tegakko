@@ -50,7 +50,7 @@ const tsRecommendedRules = Object.assign(
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'dev-dist/**', 'node_modules/**', 'public/**'],
+    ignores: ['.cloudflare/**', 'dist/**', 'dev-dist/**', 'node_modules/**', 'public/**'],
   },
   {
     files: [

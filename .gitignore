@@ -40,3 +40,6 @@ coverage
 .codex/hooks.json
 .gemini/settings.json
 .opencode/commands/impeccable.md
+
+# cf CLI state and build output
+.cloudflare/

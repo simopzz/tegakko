@@ -2,6 +2,8 @@
   "name": "tegakko",
   "compatibility_date": "2026-09-05",
   "assets": {
-    "directory": "./dist"
+    // The Cloudflare Vite plugin builds here, not dist/. Kept until Workers
+    // Builds deploys with cf (#99); then this file goes.
+    "directory": "./.cloudflare/output/v1/workers/default/assets"
   }
 }

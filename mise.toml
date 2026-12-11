@@ -14,7 +14,7 @@ description = "Run the Vite dev server"
 run = "npm run dev"
 
 [tasks.build]
-description = "Build the PWA into dist/"
+description = "Build the PWA into .cloudflare/output/"
 run = "npm run build"
 
 [tasks.gen-icons]
@@ -27,7 +27,7 @@ run = "python3 scripts/gen-kanji.py"
 
 [tasks.clean]
 description = "Remove build output"
-run = "rm -rf dist dev-dist"
+run = "rm -rf .cloudflare dist dev-dist"
 
 [tasks.lint]
 description = "Run ESLint, including the hexagonal import boundary"
