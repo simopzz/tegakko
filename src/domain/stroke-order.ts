@@ -1,6 +1,7 @@
 import type { Stroke, StrokePoint } from './ink';
 import referenceStrokes from './data/kana-reference-strokes.json';
 import type { StrokeOrderVerdict } from './attempt';
+import { SMALL_KANA } from './cards';
 
 type ReferencePoint = readonly [number, number];
 type References = Record<string, ReferencePoint[][]>;
@@ -46,46 +47,61 @@ function orderedDistance(ink: readonly StrokePoint[], reference: readonly Refere
   }, 0) / actual.length;
 }
 
+/** A small kana's scale in its cell: about half size, centred, as
+ * genkouyoushi writes it and as the reference glyph shows it
+ * (`Drill.svelte` `.glyph--small`). */
+const SMALL_KANA_SCALE = 0.5;
+
+/** A grapheme's reference medians placed on its writing row, in **cell
+ * units**: x runs 0..N across N cells, y 0..1 down. One path per pen
+ * stroke. Both the comparison and the drawn preview read this, so the hint
+ * scores exactly the geometry the learner is shown. */
+function placedReference(grapheme: string): [number, number][][] | null {
+  const chars = [...grapheme];
+  const paths: [number, number][][] = [];
+  for (let index = 0; index < chars.length; index++) {
+    const char = chars[index]!;
+    const references = REFERENCES[char];
+    if (!references) return null;
+    const scale = SMALL_KANA.has(char) ? SMALL_KANA_SCALE : 1;
+    for (const reference of references) {
+      paths.push(reference.map(([x, y]) => [
+        index + 0.5 + (x - 0.5) * scale,
+        0.5 + (y - 0.5) * scale,
+      ]));
+    }
+  }
+  return paths;
+}
+
 /** Compares pen strokes to the licensed kana median centerlines. It is an
  * advisory signal only; callers must keep it separate from the self-grade. */
 export function evaluateStrokeOrder(grapheme: string, strokes: readonly Stroke[]): StrokeOrderVerdict {
   if (strokes.length === 0) return 'unavailable';
-  const chars = [...grapheme];
-  const expected: ReferencePoint[][] = [];
-  for (let index = 0; index < chars.length; index++) {
-    const references = REFERENCES[chars[index]!];
-    if (!references) return 'unavailable';
-    for (const reference of references) {
-      expected.push(reference.map(([x, y]) => [x / chars.length + index / chars.length, y]));
-    }
-  }
+  const expected = placedReference(grapheme);
+  if (!expected) return 'unavailable';
   if (strokes.length !== expected.length) return 'mismatch';
+  // Ink is row-relative (0..1 across the row); stretch x into cell units so
+  // the tolerance below is a fraction of one cell on both axes.
+  const cells = [...grapheme].length;
   const averageDistance = strokes.reduce(
-    (sum, stroke, index) => sum + orderedDistance(stroke.points, expected[index]!),
+    (sum, stroke, index) => sum + orderedDistance(
+      stroke.points.map((point) => ({ ...point, x: point.x * cells })),
+      expected[index]!,
+    ),
     0,
   ) / strokes.length;
   return averageDistance <= 0.12 ? 'match' : 'mismatch';
 }
 
+/** The learner's pen-stroke count for a grapheme, or null without
+ * reference data. */
 export function expectedStrokeCount(grapheme: string): number | null {
-  let count = 0;
-  for (const char of grapheme) {
-    const references = REFERENCES[char];
-    if (!references) return null;
-    count += references.length;
-  }
-  return count;
+  return placedReference(grapheme)?.length ?? null;
 }
 
-/** Expected median paths positioned in the writing row's normalized grid
- * space (one cell wide per grapheme code point), for the reference replay. */
+/** Expected median paths in cell units (see `placedReference`), for the
+ * numbered reference replay drawn in a `0 0 N 1` viewBox. */
 export function expectedStrokePaths(grapheme: string): [number, number][][] | null {
-  const chars = [...grapheme];
-  const paths: [number, number][][] = [];
-  for (let index = 0; index < chars.length; index++) {
-    const references = REFERENCES[chars[index]!];
-    if (!references) return null;
-    for (const reference of references) paths.push(reference.map(([x, y]) => [x + index, y]));
-  }
-  return paths;
+  return placedReference(grapheme);
 }
