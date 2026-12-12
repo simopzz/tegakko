@@ -4,7 +4,7 @@ The rules code review checks. Each rule says what it protects and what enforces 
 
 ## Rules
 
-1. **Hexagonal boundary**: `domain/` and `ports/` never import from `adapters/` or `app/`; adapters never import sibling adapters; concrete adapters are wired only in `src/app/`. Protects the domain's independence from IndexedDB and the UI, so it stays testable and portable. Enforced by lint (`import-x/no-restricted-paths` in `eslint.config.js`, regression-tested in `eslint.config.test.ts`). Decided by [ADR-0001](../adr/0001-hexagonal-boundary.md).
+1. **Hexagonal boundary**: `domain/` and `ports/` never import from `adapters/` or `app/`; adapters never import sibling adapters; concrete adapters are wired only in `src/app/`; the grading Worker (`src/worker.ts`) imports only from `domain/` ([ADR-0006](../adr/0006-grading-worker-deployment-surface.md)). Protects the domain's independence from IndexedDB and the UI, so it stays testable and portable. Enforced by lint (`import-x/no-restricted-paths` in `eslint.config.js`, regression-tested in `eslint.config.test.ts`). Decided by [ADR-0001](../adr/0001-hexagonal-boundary.md).
 
 2. **Strict TypeScript, no explicit `any`**: protects the port contracts — a port's signature is the promise adapters and the app rely on. Enforced by the compiler (`"strict": true` in `tsconfig.json`) and lint (`@typescript-eslint/no-explicit-any` as an error, not a warning, in `eslint.config.js`).
 

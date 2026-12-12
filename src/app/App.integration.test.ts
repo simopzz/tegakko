@@ -13,6 +13,7 @@ import { buildExportEnvelope } from '../domain/export';
 import { DEFAULT_SETTINGS } from '../domain/settings';
 import type { Session } from '../domain/session';
 import { formatDate } from '../adapters/ui/format-date';
+import { AUTO_GRADE_PRIVACY_NOTICE } from '../adapters/ui/auto-grade-privacy-copy';
 import { fakeInkSurface } from '../test-utils/fake-ink-surface';
 
 // The primary seam (CODING_STANDARDS.md: drive the app the way the learner
@@ -792,6 +793,10 @@ describe('App integration', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Sources' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Kanji readings and meanings' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'KANJIDIC2 project' })).toBeTruthy();
+    // Sources repeats the notice the learner accepts before the first online
+    // check, word for word, so the two can never drift apart.
+    const privacy = screen.getByRole('region', { name: 'Online grading privacy' });
+    expect(privacy.textContent).toContain(AUTO_GRADE_PRIVACY_NOTICE);
     await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy();
   });

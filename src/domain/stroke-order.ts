@@ -6,16 +6,43 @@ import { SMALL_KANA } from './cards';
 type ReferencePoint = readonly [number, number];
 type References = Readonly<Record<string, readonly (readonly ReferencePoint[])[]>>;
 
-// Frozen all the way down like KANJI_CARDS: shared module state that no
-// caller may corrupt (docs/agents/coding-standards.md rule 6).
-const REFERENCES: References = Object.freeze(Object.fromEntries(
-  Object.entries(referenceStrokes as unknown as Record<string, ReferencePoint[][]>).map(
-    ([char, strokes]) => [
-      char,
-      Object.freeze(strokes.map((stroke) => Object.freeze(stroke.map((point) => Object.freeze(point))))),
-    ],
-  ),
-));
+function shapeError(path: string, expected: string): never {
+  throw new Error(`${path}: expected ${expected}`);
+}
+
+function parsePoint(value: unknown, path: string): ReferencePoint {
+  if (!Array.isArray(value) || value.length !== 2) shapeError(path, 'an [x, y] pair');
+  const [x, y] = value as unknown[];
+  if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) {
+    shapeError(path, 'an [x, y] pair of finite numbers');
+  }
+  return Object.freeze([x, y] as const);
+}
+
+function parseStroke(value: unknown, path: string): readonly ReferencePoint[] {
+  if (!Array.isArray(value) || value.length === 0) shapeError(path, 'a non-empty list of points');
+  return Object.freeze(value.map((point, index) => parsePoint(point, `${path}[${index}]`)));
+}
+
+/** Checks the generated reference file's shape (kana -> strokes -> [x, y]
+ * points) instead of asserting it, and freezes it all the way down like
+ * KANJI_CARDS: shared module state that no caller may corrupt
+ * (docs/agents/coding-standards.md rule 6). Throws naming the first bad
+ * path, so a broken regeneration fails at load, not mid-drill. */
+export function parseKanaReferences(input: unknown): References {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    shapeError('references', 'an object keyed by kana');
+  }
+  return Object.freeze(Object.fromEntries(
+    Object.entries(input).map(([char, strokes]) => {
+      const path = `references.${char}`;
+      if (!Array.isArray(strokes)) shapeError(path, 'a list of strokes');
+      return [char, Object.freeze(strokes.map((stroke, index) => parseStroke(stroke, `${path}[${index}]`)))];
+    }),
+  ));
+}
+
+const REFERENCES = parseKanaReferences(referenceStrokes);
 
 function resample(points: readonly StrokePoint[] | readonly ReferencePoint[], count: number): [number, number][] {
   if (points.length === 0) return [];

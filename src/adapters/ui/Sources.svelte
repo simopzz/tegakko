@@ -1,5 +1,8 @@
 <script lang="ts">
   import ScreenShell from './ScreenShell.svelte';
+  // The notice the learner accepts before the first online check, shown here
+  // verbatim so the two texts cannot drift.
+  import { AUTO_GRADE_PRIVACY_NOTICE } from './auto-grade-privacy-copy';
 </script>
 
 <ScreenShell bookmark="Data sources">
@@ -52,14 +55,8 @@
 
   <section class="source-section" aria-labelledby="grading-privacy-title">
     <h2 class="section-title" id="grading-privacy-title">Online grading privacy</h2>
-    <p class="body">
-      Online checks send the target kana and a rendered image of the learner's ink to tegakko's
-      Cloudflare Worker. Cloudflare receives the request IP address for abuse prevention; a keyed
-      HMAC and timestamps are retained for up to 24 hours. The Worker sends the image to Anthropic's
-      commercial API, which is not used for model training by default. Prompts and outputs may be
-      retained for 30 days or longer where required by law or policy. Online grading is off by
-      default and can be disabled in Settings.
-    </p>
+    <p class="body">{AUTO_GRADE_PRIVACY_NOTICE}</p>
+    <p class="body">Online grading is off by default and can be turned off in Settings.</p>
   </section>
 
   <section class="source-section" aria-labelledby="project-title">

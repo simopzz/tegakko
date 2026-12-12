@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Stroke } from './ink';
-import { evaluateStrokeOrder, expectedStrokeCount, expectedStrokePaths } from './stroke-order';
+import {
+  evaluateStrokeOrder,
+  expectedStrokeCount,
+  expectedStrokePaths,
+  parseKanaReferences,
+} from './stroke-order';
 
 /** Ink a learner would leave by tracing `paths` (cell units, as
  * `expectedStrokePaths` returns them) on a row of `cells` cells: ink is
@@ -96,5 +101,22 @@ describe('expectedStrokePaths', () => {
 
   it('is unavailable for a grapheme without reference data', () => {
     expect(expectedStrokePaths('学')).toBeNull();
+  });
+});
+
+describe('parseKanaReferences', () => {
+  it('keeps every median of a well-formed file', () => {
+    expect(parseKanaReferences({ し: [[[0.4, 0.1], [0.5, 0.9]]] })).toEqual({ し: [[[0.4, 0.1], [0.5, 0.9]]] });
+  });
+
+  it.each([
+    ['a file that is not an object', [], 'references'],
+    ['a kana without a stroke list', { し: 'x' }, 'references.し'],
+    ['a stroke that is not a point list', { し: [3] }, 'references.し[0]'],
+    ['a stroke with no points', { し: [[]] }, 'references.し[0]'],
+    ['a point that is not an [x, y] pair', { し: [[[0.4]]] }, 'references.し[0][0]'],
+    ['a coordinate that is not a finite number', { し: [[[0.4, 'y']]] }, 'references.し[0][0]'],
+  ])('rejects %s, naming where', (_, input, path) => {
+    expect(() => parseKanaReferences(input)).toThrow(`${path}:`);
   });
 });

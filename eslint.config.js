@@ -22,6 +22,13 @@ export const domainPurityZones = [
   { target: './src/ports', from: ['./src/adapters/**', './src/app/**'] },
 ];
 
+// The grading Worker (docs/adr/0006-grading-worker-deployment-surface.md)
+// is a separate deployable outside the four layers. It may share pure
+// domain/ code with the app, never ports, adapters or the composition root.
+export const workerZones = [
+  { target: './src/worker.ts', from: ['./src/adapters/**', './src/app/**', './src/ports/**'] },
+];
+
 // Extensionless relative imports (`'../persistence/x'`) resolve to `.ts`
 // files; without this, eslint-plugin-import-x's resolver can't find the
 // module at all and silently skips the restricted-paths check instead of
@@ -93,8 +100,9 @@ export default tseslint.config(
   },
   {
     // The hexagonal boundary (docs/adr/0001-hexagonal-boundary.md). Covers
-    // .svelte components as well as .ts modules, and domain/ and ports/ so
-    // domainPurityZones actually runs against those files.
+    // .svelte components as well as .ts modules, domain/ and ports/ so
+    // domainPurityZones actually runs against those files, and the Worker
+    // so workerZones does.
     files: [
       'src/adapters/**/*.ts',
       'src/adapters/**/*.svelte',
@@ -102,6 +110,7 @@ export default tseslint.config(
       'src/domain/**/*.svelte',
       'src/ports/**/*.ts',
       'src/ports/**/*.svelte',
+      'src/worker.ts',
     ],
     plugins: { 'import-x': importPlugin },
     settings: {
@@ -110,7 +119,7 @@ export default tseslint.config(
     rules: {
       'import-x/no-restricted-paths': [
         'error',
-        { zones: [...adapterZones, ...domainPurityZones] },
+        { zones: [...adapterZones, ...domainPurityZones, ...workerZones] },
       ],
     },
   },
