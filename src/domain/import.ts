@@ -223,7 +223,8 @@ function toSession(value: unknown, path: string): Session {
   };
 }
 
-/** Validates a parsed export envelope (version 2) and expands it into
+/** Validates a parsed export envelope (version 3 or `EXPORT_VERSION`; see
+ * the history at `EXPORT_VERSION`) and expands it into
  * persisted record shapes (compact `[x, y, pressure]` triples back to
  * `StrokePoint`s, stroke and point order preserved). Pure, never throws: any
  * failure is an `err` whose message names the first failing path. */

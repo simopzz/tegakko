@@ -7,6 +7,7 @@ import importPlugin from 'eslint-plugin-import-x';
 import eslintConfig, {
   adapterZones,
   domainPurityZones,
+  workerZones,
   boundaryResolverSettings,
 } from './eslint.config.js';
 
@@ -23,7 +24,7 @@ const abs = (relativePath: string): string => path.resolve(import.meta.dirname, 
 // rejects a disallowed import. It uses the *real* zone arrays, so a
 // regression in the config (e.g. a dropped trailing `/**` silently turning a
 // zone into a no-op) fails this test.
-const zones = [...adapterZones, ...domainPurityZones];
+const zones = [...adapterZones, ...domainPurityZones, ...workerZones];
 
 // eslint-plugin-import-x's `no-restricted-paths` rule is typed against its
 // own rule-creator generic, which isn't directly assignable to the
@@ -73,6 +74,13 @@ describe('eslint.config.js hexagonal boundary zones', () => {
           // app/ stays exempt from every zone -- it's the composition root.
           filename: abs('src/app/main.ts'),
           code: "import '../adapters/persistence/db';",
+          options: [{ zones }],
+        },
+        {
+          // The Worker may share pure domain code with the app
+          // (docs/adr/0006-grading-worker-deployment-surface.md).
+          filename: abs('src/worker.ts'),
+          code: "import './domain/cards';",
           options: [{ zones }],
         },
       ],
@@ -128,6 +136,14 @@ describe('eslint.config.js hexagonal boundary zones', () => {
           options: [{ zones }],
           errors: [{ messageId: 'zone' }],
         },
+        // The Worker reaches nothing but domain/: one fixture per `from`
+        // entry, so narrowing any single entry fails here.
+        ...['./adapters/persistence/db', './app/main', './ports/tally-repository'].map((target) => ({
+          filename: abs('src/worker.ts'),
+          code: `import '${target}';`,
+          options: [{ zones }],
+          errors: [{ messageId: 'zone' }],
+        })),
       ],
     });
   });
@@ -204,5 +220,10 @@ describe('eslint.config.js hexagonal boundary zones', () => {
     expect(
       violations('src/ports/Thing.svelte', "<script>\n  import '../app/main';\n</script>\n"),
     ).toHaveLength(1);
+
+    // The Worker sits outside the four layers, so its own `files` entry is
+    // what routes it to the rule.
+    expect(violations('src/worker.ts', "import './adapters/persistence/db';")).toHaveLength(1);
+    expect(violations('src/worker.ts', "import './domain/cards';")).toHaveLength(0);
   });
 });

@@ -12,10 +12,17 @@ import type { Session } from './session';
 import type { WidthPreset } from './settings';
 import type { Tally } from './tally';
 
-/** The envelope's schema version. Import rejects any other value. */
+/** The envelope's schema version: export writes this one; import accepts it
+ * and v3, rejecting any other value. */
 // v3: `scope` became one entry per script, that script's own Sets listed
-// under it. Older backups are rejected by the version check, never
-// partially reinterpreted.
+// under it. v2 and older are rejected by the version check, never partially
+// reinterpreted.
+// v4: an attempt may carry `autoGrade` (the online check's immutable verdict)
+// and `autoGradeChoice` (whether the learner accepted or overrode it), both
+// optional. v3 is still imported: it is upgraded, not reinterpreted -- a v3
+// file has no evaluation fields, so its attempts become v4 attempts with no
+// evaluation and nothing is fabricated; any such field present is validated
+// exactly as in v4.
 export const EXPORT_VERSION = 4;
 
 /** A stroke in compact form: each point is an `[x, y, pressure]` triple,

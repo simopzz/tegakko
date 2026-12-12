@@ -2,10 +2,11 @@
 
 Where tests sit and how to write them.
 
-## The two seams
+## The three seams
 
 1. **The whole app** — the primary seam. Tests render `App.svelte` with the real IndexedDB adapters on `fake-indexeddb` and a fake ink surface (`src/test-utils/fake-ink-surface.ts`), act like the learner (click, write, grade), and assert what the learner sees or what persists. Copy [App.integration.test.ts](../../src/app/App.integration.test.ts) as the example.
 2. **The generated kanji catalog's output** — the catalog is generated once, so tests pin its output rather than its generator.
+3. **The grading Worker's contract** — `src/worker.test.ts` calls `fetchHandler` with a `Request` and fake bindings (rate limiter, `ctx.exports` limiter, a stubbed `fetch` for Anthropic), and asserts the `Response`: validation, limits, error mapping, and the payload sent upstream. The Worker is a separate deployable ([ADR-0006](../adr/0006-grading-worker-deployment-surface.md)), so app-level tests stop at the HTTP edge by faking `fetch` and never run it.
 
 Domain unit tests stay. A screen-level test goes when an app-level test covers the same behaviour — and the PR names, for each deleted assertion, where that behaviour is now asserted. A deletion with no named new home is a hole, not a cleanup.
 
