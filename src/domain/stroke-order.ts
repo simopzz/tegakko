@@ -4,8 +4,18 @@ import type { StrokeOrderVerdict } from './attempt';
 import { SMALL_KANA } from './cards';
 
 type ReferencePoint = readonly [number, number];
-type References = Record<string, ReferencePoint[][]>;
-const REFERENCES = referenceStrokes as unknown as References;
+type References = Readonly<Record<string, readonly (readonly ReferencePoint[])[]>>;
+
+// Frozen all the way down like KANJI_CARDS: shared module state that no
+// caller may corrupt (docs/agents/coding-standards.md rule 6).
+const REFERENCES: References = Object.freeze(Object.fromEntries(
+  Object.entries(referenceStrokes as unknown as Record<string, ReferencePoint[][]>).map(
+    ([char, strokes]) => [
+      char,
+      Object.freeze(strokes.map((stroke) => Object.freeze(stroke.map((point) => Object.freeze(point))))),
+    ],
+  ),
+));
 
 function resample(points: readonly StrokePoint[] | readonly ReferencePoint[], count: number): [number, number][] {
   if (points.length === 0) return [];

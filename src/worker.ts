@@ -25,7 +25,9 @@ export interface WorkerContext {
 
 const MAX_BODY_BYTES = 1_048_576;
 const MODEL = 'claude-opus-5-5';
-const GRAPHEMES = new Set([
+// A Set can't be frozen, so the type is what stops a caller mutating this
+// shared module state (docs/agents/coding-standards.md rule 6).
+const GRAPHEMES: ReadonlySet<string> = new Set([
   ...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんがぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ',
   ...'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポ',
   ...['きしちにひみりぎじびぴ', 'キシチニヒミリギジビピ'].flatMap((row) => [...row].flatMap((base) => [...'ゃゅょ'].map((suffix) => `${base}${suffix}`))),
