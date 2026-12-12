@@ -9,16 +9,16 @@ Created by [Simone Pedrazzi](https://simopzz.com/).
 ## Idea
 
 - **Recall, then write.** Prompts give kana in romaji and identify the script; there is no tracing guide or answer shown under your ink.
-- **You decide if it was right.** Reveal lets you compare your writing with the reference, but never grades it for you.
+- **You stay in control of the grade.** Self-grade every attempt, or optionally check kana online and accept or override its suggestion. Kanji remain self-graded; local stroke-order hints are advisory.
 - **Weak spots shape the next session.** Recent misses pull cards into the sample more often; there are no due dates or spaced-repetition schedule.
 - **A notebook, not a habit tracker.** Sessions end in a plain summary, with history to see how practice is going.
-- **Your data stays on your device.** There are no accounts or sync. Export and import are available in Settings.
+- **Your progress stays on your device.** There are no accounts or sync. Optional online kana checks send only the target kana and rendered ink to the grading service. Export and import are available in Settings.
 
 The interface and interaction choices are in [docs/design.md](docs/design.md); terminology is in [GLOSSARY.md](GLOSSARY.md), and decisions are in [docs/adr](docs/adr).
 
 ## Status
 
-The app is a local-first PWA for handwriting practice, with scope selection, drill, summary, history and settings screens. It is designed for a portrait Chromium-based Android tablet with a stylus and works offline after installation. The app is built for Cloudflare Workers; the configured deployment uses a `*.workers.dev` origin.
+The app is a local-first PWA for handwriting practice, with scope selection, drill, summary, history and settings screens. It is designed for a portrait Chromium-based Android tablet with a stylus and works offline after installation; online grading falls back to manual self-grading when unavailable. The app is built for Cloudflare Workers; the configured deployment uses a `*.workers.dev` origin.
 
 ## Stack
 
@@ -37,6 +37,8 @@ mise run dev           # serves the app locally
 ```
 
 Other tasks: `mise run check` runs lint, typecheck and tests; `mise run build` builds the PWA into `.cloudflare/output/`.
+
+Online grading is off by default. A deployment that enables it needs the `ANTHROPIC_API_KEY` and `RATE_LIMIT_HMAC_KEY` Worker secrets; the client never receives either secret. Set them on the deployed Worker with `npx cf workers secrets update`, and for local dev in an untracked `.dev.vars` file.
 
 ## License
 

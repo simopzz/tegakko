@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchHandler, StrictIpLimiter, type Env, type WorkerContext } from './worker';
+
+function environment(): Env {
+  return {
+    ASSETS: { fetch: vi.fn(async () => new Response('asset')) },
+    APP_RATE_LIMITER: { limit: vi.fn(async () => ({ success: true })) },
+    ANTHROPIC_API_KEY: 'test-key',
+    RATE_LIMIT_HMAC_KEY: 'test-hmac-key',
+  };
+}
+
+function context(): WorkerContext {
+  return {
+    exports: {
+      StrictIpLimiter: {
+        idFromName: vi.fn(() => ({})),
+        get: vi.fn(() => ({ fetch: vi.fn(async () => Response.json({ allowed: true })) })),
+      },
+    },
+  };
+}
+
+const validPayload = {
+  grapheme: 'きゃ',
+  imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l0sAAAAASUVORK5CYII=',
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('the Worker grading contract', () => {
+  it('rejects a cross-origin grading request before rate limiting or provider work', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const env = environment();
+    // Construct the Worker request shape directly because happy-dom treats
+    // Origin as a browser-controlled header when building a Request.
+    const request = {
+      url: 'https://app.test/api/grade',
+      method: 'POST',
+      headers: new Headers({
+        'content-type': 'application/json',
+        'CF-Connecting-IP': '192.0.2.3',
+        Origin: 'https://other.test',
+      }),
+      text: async () => JSON.stringify(validPayload),
+    } as Request;
+    expect(request.headers.get('Origin')).toBe('https://other.test');
+    const ctx = context();
+    const response = await fetchHandler(request, env, ctx);
+    expect(response.status).toBe(403);
+    expect(env.APP_RATE_LIMITER.limit).not.toHaveBeenCalled();
+    expect(ctx.exports.StrictIpLimiter.idFromName).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed or unsupported input before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', body: JSON.stringify({ grapheme: '学', imageDataUrl: validPayload.imageDataUrl }),
+    }), environment(), context());
+    expect(response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects base64 that is syntactically valid but not an image before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify({ ...validPayload, imageDataUrl: 'data:image/png;base64,bm90LWltYWdl' }),
+    }), environment(), context());
+    expect(response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a truncated PNG before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify({ ...validPayload, imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+    }), environment(), context());
+    expect(response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a request over one MiB before provider evaluation', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', body: 'x'.repeat(1_048_577), headers: { 'content-type': 'application/json' },
+    }), environment(), context());
+    expect(response.status).toBe(413);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('returns a retryable rate-limit response before contacting the provider', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const env = environment();
+    const ctx = context();
+    env.APP_RATE_LIMITER.limit = vi.fn(async () => ({ success: false }));
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), env, ctx);
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('60');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('returns only the parsed verdict and evaluator metadata', async () => {
+    const fetch = vi.fn(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"mismatch","read":"め"}' }] }));
+    vi.stubGlobal('fetch', fetch);
+    const env = environment();
+    const ctx = context();
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), env, ctx);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toEqual({
+      status: 'graded', verdict: 'mismatch', read: 'め',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    });
+    expect(JSON.stringify(body)).not.toContain('confidence');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(ctx.exports.StrictIpLimiter.idFromName).toHaveBeenCalled();
+    expect(ctx.exports.StrictIpLimiter.idFromName).not.toHaveBeenCalledWith('192.0.2.3');
+  });
+
+  it('always uses Claude Opus 5.5 even when an obsolete model override is supplied', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] }));
+    vi.stubGlobal('fetch', fetch);
+    const env = { ...environment(), GRADE_MODEL: 'claude-3-haiku' };
+    const ctx = context();
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), env, ctx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    });
+    expect(JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)).model).toBe('claude-opus-5-5');
+  });
+
+  it('enforces a rolling limit of one hundred checks and prunes timestamps outside 24 hours', async () => {
+    let timestamps: number[] = [];
+    const limiter = new StrictIpLimiter({
+      storage: {
+        transaction: async (callback) => callback({
+          get: async <T>() => timestamps as T,
+          put: async (_key, value) => { timestamps = value as number[]; },
+        }),
+      },
+    });
+    const now = Date.now();
+    for (let index = 0; index < 100; index++) {
+      const response = await limiter.fetch(new Request('https://limiter/check', { method: 'POST', body: String(now + index) }));
+      expect((await response.json()).allowed).toBe(true);
+    }
+    const denied = await limiter.fetch(new Request('https://limiter/check', { method: 'POST', body: String(now + 100) }));
+    expect((await denied.json()).allowed).toBe(false);
+    const afterWindow = await limiter.fetch(new Request('https://limiter/check', { method: 'POST', body: String(now + 86_400_101) }));
+    expect((await afterWindow.json()).allowed).toBe(true);
+    expect(timestamps.every((timestamp) => timestamp > now + 100 - 86_400_000)).toBe(true);
+  });
+});

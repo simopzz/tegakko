@@ -85,7 +85,7 @@ describe('JsonProgressExporter', () => {
 
     expect((await subject.export()).ok).toBe(true);
     const envelope = JSON.parse(download.mock.calls[0]?.[1] as string);
-    expect(envelope).toMatchObject({ version: 3, tallies: [], attempts: [], sessions: [] });
+    expect(envelope).toMatchObject({ version: 4, tallies: [], attempts: [], sessions: [] });
   });
 
   const failure = (): Promise<Result<never>> => Promise.resolve(err(new Error('blocked')));

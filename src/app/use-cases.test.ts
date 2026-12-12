@@ -104,7 +104,10 @@ describe('SessionHistory', () => {
 
 describe('SettingsStore', () => {
   it('passes load and save straight through as Results', async () => {
-    const record: Settings = { widthPreset: 'subtle', idleTimeoutMs: 300_000, penCheckShown: true };
+    const record: Settings = {
+      widthPreset: 'subtle', idleTimeoutMs: 300_000, penCheckShown: true,
+      autoGradeEnabled: false, strokeOrderHintsEnabled: true, autoGradePrivacyAccepted: false,
+    };
     const repository: SettingsRepository = {
       get: vi.fn().mockResolvedValue(ok(record)),
       save: vi.fn().mockResolvedValue(ok(undefined)),

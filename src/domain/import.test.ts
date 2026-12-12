@@ -128,6 +128,77 @@ describe('validateImport', () => {
     });
   });
 
+  it('imports version 3 attempts without inventing evaluation fields', () => {
+    const old = envelope();
+    old.version = 3;
+    for (const value of attempts(old)) {
+      delete value.autoGrade;
+      delete value.autoGradeChoice;
+    }
+    const result = validateImport(old);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.data.attempts[0]).not.toHaveProperty('autoGrade');
+    expect(result.value.data.attempts[0]).not.toHaveProperty('autoGradeChoice');
+  });
+
+  it('round-trips an immutable evaluation separately from the learner choice', () => {
+    const current = envelope();
+    attempts(current)[0]!.autoGrade = {
+      verdict: 'mismatch',
+      strokeOrder: 'unavailable',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    };
+    attempts(current)[0]!.autoGradeChoice = 'overridden';
+    const result = validateImport(current);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.data.attempts[0]).toMatchObject({
+      autoGrade: {
+        verdict: 'mismatch',
+        strokeOrder: 'unavailable',
+        evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+      },
+      autoGradeChoice: 'overridden',
+    });
+  });
+
+  it('rejects auto-grade data on a blank attempt', () => {
+    const current = envelope();
+    const blank = attempts(current)[1]!;
+    blank.strokeCount = 0;
+    blank.strokes = [];
+    blank.autoGrade = {
+      verdict: 'match', strokeOrder: 'unavailable',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    };
+    blank.autoGradeChoice = 'accepted';
+
+    expectRejected(current, 'attempts[1].autoGrade');
+  });
+
+  it('rejects an auto-grade learner choice on a blank attempt without an evaluation', () => {
+    const current = envelope();
+    const blank = attempts(current)[1]!;
+    blank.strokeCount = 0;
+    blank.strokes = [];
+    blank.autoGradeChoice = 'manual';
+
+    expectRejected(current, 'attempts[1].autoGradeChoice');
+  });
+
+  it('rejects auto-grade data on a kanji attempt', () => {
+    const current = envelope();
+    attempts(current)[0]!.cardId = '日:kanji';
+    attempts(current)[0]!.autoGrade = {
+      verdict: 'match', strokeOrder: 'unavailable',
+      evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
+    };
+    attempts(current)[0]!.autoGradeChoice = 'accepted';
+
+    expectRejected(current, 'attempts[0].autoGrade');
+  });
+
   it('strips unknown extra fields at every level', () => {
     const env = envelope();
     env.extra = 'top';

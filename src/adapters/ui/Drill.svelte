@@ -18,17 +18,25 @@
   import { SMALL_KANA, type KanjiCard, type Script } from '../../domain/cards';
   import type { InkSurface } from '../../ports/ink-surface';
   import type { Stroke } from '../../domain/ink';
-  import type { SelfGrade } from '../../domain/attempt';
+  import type { AutoGradeChoice, AutoGradeEvaluation, SelfGrade, StrokeOrderVerdict } from '../../domain/attempt';
   import { DrillSession } from './drill-session';
   import TopBar from './TopBar.svelte';
+
+  import type { AutoGrader } from '../../ports/auto-grader';
+  import { AUTO_GRADE_PRIVACY_NOTICE } from './auto-grade-privacy-copy';
 
   interface Props {
     /** The running session, created and owned by the practice module. */
     drillSession: DrillSession;
     inkSurface: InkSurface;
+    autoGrader?: AutoGrader;
+    autoGradeEnabled?: boolean;
+    strokeOrderHintsEnabled?: boolean;
+    autoGradePrivacyAccepted?: boolean;
+    onPrivacyAccepted?: () => Promise<void>;
   }
 
-  const { drillSession: session, inkSurface }: Props = $props();
+  const { drillSession: session, inkSurface, autoGrader = { grade: async () => ({ ok: false, error: new Error('Unavailable') }) }, autoGradeEnabled = false, strokeOrderHintsEnabled = true, autoGradePrivacyAccepted = false, onPrivacyAccepted = async () => {} }: Props = $props();
   const queue = $derived(session.queue);
 
   const scriptLabel: Record<Script, string> = {
@@ -67,6 +75,21 @@
   // Reveal: once true it unlocks Missed/Correct even from a
   // blank cell -- revealing nothing is itself an honest "I don't know".
   let revealed = $state(false);
+  let autoGradeBusy = $state(false);
+  let checkStarted = false;
+  let autoGradeResult = $state<AutoGradeEvaluation | null>(null);
+  let autoGradeRead = $state<string | null>(null);
+  let autoGradeReason = $state<string | null>(null);
+  let localStrokeOrder = $state<StrokeOrderVerdict>('unavailable');
+  let awaitingPrivacy = $state(false);
+  let privacyAccepting = false;
+  let replayStrokeNumber = $state<number | null>(null);
+  let blankAutoGrade = $state(false);
+  let privacyAccepted = $state(false);
+  let replayTimer: number | undefined;
+  const kanaAutoGrade = $derived(autoGradeEnabled && card.script !== 'kanji');
+  let expectedPaths = $state<[number, number][][] | null>(null);
+  let expectedStrokeTotal = $state<number | null>(null);
 
   // The post-grade toast, floating over whatever the grade moved to: the
   // next prompt mid-queue, or the frozen last card at queue end. Carries
@@ -82,6 +105,9 @@
     strokes: Stroke[];
     promptShownAt: number;
     firstStrokeStartedAt: number | undefined;
+    autoGrade?: AutoGradeEvaluation;
+    autoGradeChoice?: AutoGradeChoice;
+    autoGradeRead: string | null;
   } | null>(null);
   // The queue-completing grade has no next prompt: the last card freezes
   // under its toast (dimmed, cell locked) until Undo or Finish, and
@@ -161,6 +187,7 @@
     document.addEventListener('visibilitychange', checkIdleOnResume);
     window.addEventListener('focus', checkIdleOnResume);
     return () => {
+      if (replayTimer !== undefined) window.clearTimeout(replayTimer);
       inkSurface.destroy();
       document.removeEventListener('visibilitychange', checkIdleOnResume);
       window.removeEventListener('focus', checkIdleOnResume);
@@ -179,20 +206,55 @@
     firstStrokeStartedAt = undefined;
   }
 
-  function handleReveal(): void {
+  function strokeOrderMessage(verdict: StrokeOrderVerdict): string {
+    if (verdict === 'match') return 'Stroke order looks right.';
+    if (verdict === 'mismatch') return 'Stroke order differs; this hint does not affect the grade.';
+    return 'Stroke order could not be checked.';
+  }
+
+  async function loadStrokeReferences(): Promise<{
+    evaluateStrokeOrder: typeof import('../../domain/stroke-order')['evaluateStrokeOrder'];
+    expectedStrokePaths: typeof import('../../domain/stroke-order')['expectedStrokePaths'];
+    expectedStrokeCount: typeof import('../../domain/stroke-order')['expectedStrokeCount'];
+  } | null> {
+    try {
+      const references = await import('../../domain/stroke-order');
+      expectedPaths = references.expectedStrokePaths(card.grapheme);
+      expectedStrokeTotal = references.expectedStrokeCount(card.grapheme);
+      return references;
+    } catch {
+      expectedPaths = null;
+      expectedStrokeTotal = null;
+      return null;
+    }
+  }
+
+  async function handleReveal(): Promise<void> {
     if (!session.recordInteraction()) return;
     // A Reveal on the new prompt ends the undo window, same as its first
     // stroke.
     endUndoWindow();
     // Never assigns a grade -- Missed/Correct stay required afterward.
     revealed = true;
-    // Move focus onto the newly-active Missed button so a keyboard/screen
-    // reader user isn't dropped to `<body>` by Reveal's own `disabled`.
+    // Focus moves as soon as the button becomes disabled; loading the
+    // optional local centerlines must not strand keyboard users.
     void tick().then(() => missedButton?.focus());
+    if (strokeOrderHintsEnabled && card.script !== 'kanji') {
+      const references = await loadStrokeReferences();
+      localStrokeOrder = references?.evaluateStrokeOrder(card.grapheme, strokes) ?? 'unavailable';
+    }
   }
 
-  function handleGrade(grade: SelfGrade): void {
+  function handleGrade(
+    grade: SelfGrade,
+    autoGrade?: AutoGradeEvaluation,
+    autoGradeChoice?: AutoGradeChoice,
+    holdOnCard = false,
+  ): void {
     if (!session.recordInteraction()) return;
+    // `$state` deeply proxies this evaluation. Pass and retain a plain
+    // immutable snapshot across the session boundary and into persistence.
+    const evaluation = autoGrade ? $state.snapshot(autoGrade) : undefined;
     // A grade always persists an attempt, ink or not, reveal or not; the
     // writes are never awaited. Snapshot the graded card's state for Undo,
     // then advance immediately -- one tap per card, no "Next character".
@@ -203,6 +265,8 @@
       revealed,
       promptShownAt,
       firstStrokeStartedAt,
+      autoGrade: evaluation,
+      autoGradeChoice,
     });
     graded = {
       grade,
@@ -212,6 +276,9 @@
       strokes: [...strokes],
       promptShownAt,
       firstStrokeStartedAt,
+      autoGrade: evaluation,
+      autoGradeChoice,
+      autoGradeRead,
     };
     // Move focus onto Undo: the prompt the learner just tapped Missed or
     // Correct on is gone, and the toast's control is new to the page.
@@ -219,8 +286,12 @@
     // The queue-completing grade has no next prompt to advance to: freeze
     // this card instead, leaving Undo and Finish (in the action row) to
     // close the session when the learner says so.
-    if (session.isLastCard(queueIndex)) return;
+    if (session.isLastCard(queueIndex) || holdOnCard) return;
     queueIndex += 1;
+    resetPromptAfterAdvance();
+  }
+
+  function resetPromptAfterAdvance(): void {
     revealed = false;
     // The writing row re-grids for the new prompt's grapheme; the box
     // resize the inline style causes is picked up by the adapter's own
@@ -231,6 +302,134 @@
     strokes = [];
     firstStrokeStartedAt = undefined;
     promptShownAt = performance.now();
+    autoGradeResult = null;
+    autoGradeRead = null;
+    autoGradeReason = null;
+    localStrokeOrder = 'unavailable';
+    blankAutoGrade = false;
+    checkStarted = false;
+    replayStrokeNumber = null;
+    if (replayTimer !== undefined) window.clearTimeout(replayTimer);
+    replayTimer = undefined;
+    expectedPaths = null;
+    expectedStrokeTotal = null;
+  }
+
+  async function submitAutoGrade(): Promise<void> {
+    if (autoGradeBusy || !hasInk) return;
+    if (!session.recordInteraction()) return;
+    endUndoWindow();
+    revealed = true;
+    autoGradeBusy = true;
+    autoGradeReason = null;
+    try {
+      // Local references are available independently of the online result,
+      // so every Reveal shows replayable paths through loading and fallback.
+      const references = strokeOrderHintsEnabled ? await loadStrokeReferences() : null;
+      const strokeOrder = references ? references.evaluateStrokeOrder(card.grapheme, strokes) : 'unavailable';
+      localStrokeOrder = strokeOrder;
+      const image = inkSurface.renderForGrading(strokes, cellCount);
+      const response = await autoGrader.grade(card.grapheme, image);
+      if (!response.ok) {
+        autoGradeReason = response.error.message;
+        return;
+      }
+      autoGradeResult = { ...response.value.evaluation, strokeOrder };
+      autoGradeRead = response.value.read;
+    } catch (error) {
+      autoGradeReason = error instanceof Error ? error.message : 'The handwriting check is unavailable. Grade yourself for now.';
+    } finally {
+      autoGradeBusy = false;
+      checkStarted = false;
+    }
+  }
+
+  async function handleRevealAndCheck(): Promise<void> {
+    if (checkStarted || autoGradeBusy || awaitingPrivacy) return;
+    if (!session.recordInteraction()) return;
+    checkStarted = true;
+    if (!hasInk) {
+      endUndoWindow();
+      revealed = true;
+      blankAutoGrade = true;
+      handleGrade('incorrect', undefined, undefined, true);
+      if (strokeOrderHintsEnabled) void loadStrokeReferences();
+      return;
+    }
+    if (!privacyAccepted && !autoGradePrivacyAccepted) {
+      awaitingPrivacy = true;
+      return;
+    }
+    await submitAutoGrade();
+  }
+
+  async function acceptPrivacyAndCheck(): Promise<void> {
+    if (privacyAccepting) return;
+    privacyAccepting = true;
+    awaitingPrivacy = false;
+    privacyAccepted = true;
+    try {
+      await onPrivacyAccepted();
+      await submitAutoGrade();
+    } finally {
+      privacyAccepting = false;
+    }
+  }
+
+  function declinePrivacy(): void {
+    awaitingPrivacy = false;
+    checkStarted = false;
+    endUndoWindow();
+    revealed = true;
+    if (strokeOrderHintsEnabled) {
+      void loadStrokeReferences().then((references) => {
+        localStrokeOrder = references?.evaluateStrokeOrder(card.grapheme, strokes) ?? 'unavailable';
+      });
+    }
+    autoGradeReason = 'Online check skipped. Grade yourself.';
+  }
+
+  function acceptAutoGrade(): void {
+    if (!autoGradeResult || autoGradeResult.verdict === 'unclear') return;
+    const grade = autoGradeResult.verdict === 'match' ? 'correct' : 'incorrect';
+    handleGrade(grade, autoGradeResult, 'accepted');
+  }
+
+  function overrideAutoGrade(): void {
+    if (!autoGradeResult || autoGradeResult.verdict === 'unclear') return;
+    const grade = autoGradeResult.verdict === 'match' ? 'incorrect' : 'correct';
+    handleGrade(grade, autoGradeResult, 'overridden');
+  }
+
+  function manualAutoGrade(grade: SelfGrade): void {
+    handleGrade(grade, autoGradeResult ?? undefined, 'manual');
+  }
+
+  function handleNextAfterBlank(): void {
+    if (session.isLastCard(queueIndex)) {
+      session.closeComplete();
+      return;
+    }
+    graded = null;
+    session.clearUndoable();
+    queueIndex += 1;
+    resetPromptAfterAdvance();
+  }
+
+  function replayExpectedStrokes(): void {
+    if (replayTimer !== undefined) window.clearTimeout(replayTimer);
+    replayStrokeNumber = 0;
+    const advance = (): void => {
+      if (replayStrokeNumber === null || expectedPaths === null) return;
+      if (replayStrokeNumber >= expectedPaths.length) {
+        replayStrokeNumber = null;
+        replayTimer = undefined;
+        return;
+      }
+      replayStrokeNumber += 1;
+      replayTimer = window.setTimeout(advance, 400);
+    };
+    replayTimer = window.setTimeout(advance, 400);
   }
 
   /** Complete closure rides this control on the closing grade's frozen
@@ -257,6 +456,9 @@
       strokes = snapshot.strokes;
       promptShownAt = snapshot.promptShownAt;
       firstStrokeStartedAt = snapshot.firstStrokeStartedAt;
+      autoGradeResult = snapshot.autoGrade ?? null;
+      autoGradeRead = snapshot.autoGradeRead;
+      localStrokeOrder = snapshot.autoGrade?.strokeOrder ?? 'unavailable';
       hasInk = snapshot.strokes.length > 0;
       // The graded card's grid comes back with its ink: a yoon returns as
       // two cells, a single kana as one.
@@ -342,6 +544,22 @@
             {/each}
           </div>
         </div>
+        {#if strokeOrderHintsEnabled && card.script !== 'kanji'}
+          <div class="stroke-reference" aria-label="Expected stroke order">
+            <span>Expected strokes: {Array.from({ length: expectedStrokeTotal ?? 0 }, (_, index) => index + 1).join(' · ')}</span>
+            <button type="button" class="clear" onclick={replayExpectedStrokes}>Replay stroke order</button>
+            {#if expectedPaths}
+              <svg class="stroke-preview" viewBox={`0 0 ${card.grapheme.length} 1`} role="img" aria-label="Numbered expected stroke paths">
+                {#each expectedPaths as path, index (index)}
+                  {#if replayStrokeNumber === null || index < replayStrokeNumber}
+                    <polyline points={path.map(([x, y]) => `${x},${y}`).join(' ')} />
+                    <text x={path[0]?.[0]} y={path[0]?.[1]} font-size="0.055">{index + 1}</text>
+                  {/if}
+                {/each}
+              </svg>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -364,18 +582,44 @@
            reveal fired), and the wide control completes the session; Undo
            lives in the toast above, so the last card stays as reversible
            as every other one. -->
-      <button type="button" class="btn btn--neutral btn--dimmed" disabled>
-        {revealed ? 'Revealed' : 'Reveal'}
-      </button>
-      <button
-        type="button"
-        class="btn btn--primary next-btn"
-        disabled={undoing}
-        class:btn--dimmed={undoing}
-        onclick={handleFinish}
-      >
-        Finish
-      </button>
+      {#if blankAutoGrade}
+        <button type="button" class="btn btn--primary next-btn" disabled={undoing} onclick={handleNextAfterBlank}>Next</button>
+      {:else}
+        <button type="button" class="btn btn--neutral btn--dimmed" disabled>
+          {revealed ? 'Revealed' : 'Reveal'}
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary next-btn"
+          disabled={undoing}
+          class:btn--dimmed={undoing}
+          onclick={handleFinish}
+        >
+          Finish
+        </button>
+      {/if}
+    {:else if kanaAutoGrade}
+      {#if autoGradeResult && autoGradeResult.verdict !== 'unclear'}
+        <button type="button" class="btn btn--primary" onclick={acceptAutoGrade}>
+          Accept: {autoGradeResult.verdict === 'match' ? 'Correct' : 'Missed'}
+        </button>
+        <button type="button" class="btn btn--neutral" onclick={overrideAutoGrade}>
+          Override: {autoGradeResult.verdict === 'match' ? 'Missed' : 'Correct'}
+        </button>
+      {:else if autoGradeResult?.verdict === 'unclear' || autoGradeReason}
+        <button type="button" class="btn btn--neutral" onclick={() => manualAutoGrade('incorrect')}>Missed</button>
+        <button type="button" class="btn btn--primary" onclick={() => manualAutoGrade('correct')}>Correct</button>
+      {:else}
+        <button
+          type="button"
+          class="btn btn--primary next-btn"
+          disabled={autoGradeBusy}
+          class:btn--dimmed={autoGradeBusy}
+          onclick={() => void handleRevealAndCheck()}
+        >
+          {autoGradeBusy ? 'Checking…' : 'Reveal & Check'}
+        </button>
+      {/if}
     {:else}
       <button
         type="button"
@@ -407,6 +651,32 @@
       </button>
     {/if}
   </div>
+
+  {#if autoGradeBusy}
+    <p class="grade-status" role="status" aria-live="polite">Checking handwriting…</p>
+  {:else if autoGradeReason}
+    <p class="grade-status" role="status" aria-live="polite">{autoGradeReason}</p>
+  {:else if autoGradeResult}
+    <div class="grade-status" role="status" aria-live="polite">
+      {#if autoGradeResult.verdict === 'match'}
+        Looks like {card.grapheme}.
+      {:else if autoGradeResult.verdict === 'mismatch'}
+        Read as {autoGradeRead ?? 'another kana'} (expected {card.grapheme}).
+      {:else}
+        Couldn't tell which kana this is. Grade yourself.
+      {/if}
+      {#if strokeOrderHintsEnabled}
+        <span class="order-advisory">
+          {strokeOrderMessage(autoGradeResult.strokeOrder)}
+        </span>
+      {/if}
+    </div>
+  {/if}
+  {#if revealed && strokeOrderHintsEnabled && card.script !== 'kanji' && !autoGradeResult}
+    <p class="grade-status order-advisory" role="status" aria-live="polite">
+      {strokeOrderMessage(localStrokeOrder)}
+    </p>
+  {/if}
 
   {#if graded}
     <!-- "Self-grade landed": a peach (missed-tint) card
@@ -440,6 +710,19 @@
       >
         Undo
       </button>
+    </div>
+  {/if}
+
+  {#if awaitingPrivacy}
+    <div class="privacy-scrim">
+      <div class="privacy-dialog" role="alertdialog" aria-modal="true" aria-labelledby="privacy-heading" aria-describedby="privacy-description">
+        <h2 id="privacy-heading">Before your first online check</h2>
+        <p id="privacy-description">{AUTO_GRADE_PRIVACY_NOTICE}</p>
+        <div class="privacy-actions">
+          <button type="button" class="btn btn--neutral" onclick={declinePrivacy}>Use manual grading</button>
+          <button type="button" class="btn btn--primary" onclick={() => void acceptPrivacyAndCheck()}>Continue & Check</button>
+        </div>
+      </div>
     </div>
   {/if}
 </main>
@@ -506,6 +789,24 @@
     font-size: 1rem;
     color: var(--color-ink-muted);
   }
+
+  .grade-status {
+    margin: 0;
+    text-align: center;
+    font-family: var(--font-body);
+    color: var(--color-ink-muted);
+  }
+
+  .order-advisory { display: block; margin-top: var(--spacing-1); }
+  .stroke-reference { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--spacing-2); color: var(--color-ink-muted); font-size: 0.9rem; }
+  .stroke-preview { width: min(100%, 13rem); height: 3rem; overflow: visible; }
+  .stroke-preview polyline { fill: none; stroke: var(--color-accent-deep); stroke-width: 0.025; stroke-linecap: round; stroke-linejoin: round; }
+  .stroke-preview text { fill: var(--color-paper); stroke: var(--color-accent-deep); stroke-width: 0.012; paint-order: stroke; font-family: var(--font-body); text-anchor: middle; dominant-baseline: middle; }
+  .privacy-scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: var(--spacing-4); background: var(--color-modal-scrim); }
+  .privacy-dialog { max-width: 34rem; padding: var(--spacing-5); border-radius: var(--radius-lg); background: var(--color-paper); box-shadow: 0 16px 40px var(--color-dialog-shadow); }
+  .privacy-dialog h2 { margin: 0 0 var(--spacing-2); font-family: var(--font-heading); color: var(--color-ink); }
+  .privacy-dialog p { margin: 0; line-height: 1.55; color: var(--color-ink-muted); }
+  .privacy-actions { display: flex; justify-content: flex-end; gap: var(--spacing-2); margin-top: var(--spacing-4); }
 
   .cell-wrap {
     /* Takes exactly whatever vertical room the flex column has left after

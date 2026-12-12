@@ -28,6 +28,9 @@ export default defineConfig({
         ],
       },
     }),
-    cloudflare(),
+    // The Worker gets its own Vite environment: under the default name, "ssr",
+    // it would inherit the ssr.external list that vite-plugin-svelte adds in
+    // dev, which the Cloudflare plugin rejects.
+    cloudflare({ viteEnvironment: { name: 'worker' } }),
   ],
 });
