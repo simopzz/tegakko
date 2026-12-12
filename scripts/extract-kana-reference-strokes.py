@@ -11,7 +11,7 @@ output holds only median centerlines, not SVG outlines or font-derived
 glyph shapes.
 
 Do not swap in other data, however convenient:
-  - KanjiVG stroke data is CC BY-SA 3.0, which issue #87 rules out.
+  - KanjiVG stroke data is CC BY-SA 3.0, which has no GPL-compatibility path.
   - animCJK's `graphicsJaKana.txt` has the same medians, but its
     licences/COPYING.txt puts "graphics" text files under the Arphic Public
     License, which the FSF lists as GPL-incompatible. Its LGPL option names
@@ -120,16 +120,16 @@ def render(references: dict[str, list[list[list[float]]]], years: str, holder: s
         "// 1024 viewBox divided by 1024), the same orientation as src/domain/ink.ts.",
         "",
         "export type ReferencePoint = readonly [number, number];",
-        "export type ReferenceStroke = readonly ReferencePoint[];",
+        "type ReferenceStroke = readonly ReferencePoint[];",
         "/** Kana -> its pen strokes in stroke order -> each stroke's median. */",
-        "export type KanaReferences = Readonly<Record<string, readonly ReferenceStroke[]>>;",
+        "type KanaReferences = Readonly<Record<string, readonly ReferenceStroke[]>>;",
         "",
         "// Each kana goes through this function so its strokes are typed and frozen",
         "// all the way down, like KANJI_CARDS: shared module state that no caller",
         "// may corrupt (docs/agents/coding-standards.md rule 6).",
         "function kana(strokes: [number, number][][]): readonly ReferenceStroke[] {",
         "  return Object.freeze(strokes.map((stroke) =>",
-        "    Object.freeze(stroke.map((point) => Object.freeze(point) as ReferencePoint))));",
+        "    Object.freeze(stroke.map((point) => Object.freeze(point)))));",
         "}",
         "",
         "export const KANA_REFERENCE_STROKES: KanaReferences = Object.freeze({",

@@ -18,16 +18,16 @@
 // 1024 viewBox divided by 1024), the same orientation as src/domain/ink.ts.
 
 export type ReferencePoint = readonly [number, number];
-export type ReferenceStroke = readonly ReferencePoint[];
+type ReferenceStroke = readonly ReferencePoint[];
 /** Kana -> its pen strokes in stroke order -> each stroke's median. */
-export type KanaReferences = Readonly<Record<string, readonly ReferenceStroke[]>>;
+type KanaReferences = Readonly<Record<string, readonly ReferenceStroke[]>>;
 
 // Each kana goes through this function so its strokes are typed and frozen
 // all the way down, like KANJI_CARDS: shared module state that no caller
 // may corrupt (docs/agents/coding-standards.md rule 6).
 function kana(strokes: [number, number][][]): readonly ReferenceStroke[] {
   return Object.freeze(strokes.map((stroke) =>
-    Object.freeze(stroke.map((point) => Object.freeze(point) as ReferencePoint))));
+    Object.freeze(stroke.map((point) => Object.freeze(point)))));
 }
 
 export const KANA_REFERENCE_STROKES: KanaReferences = Object.freeze({
