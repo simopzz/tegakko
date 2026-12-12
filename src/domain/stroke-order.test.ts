@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Stroke } from './ink';
+import { KANA_REFERENCE_STROKES } from './kana-reference-strokes';
 import {
   evaluateStrokeOrder,
   expectedStrokeCount,
   expectedStrokePaths,
-  parseKanaReferences,
 } from './stroke-order';
 
 /** Ink a learner would leave by tracing `paths` (cell units, as
@@ -104,19 +104,15 @@ describe('expectedStrokePaths', () => {
   });
 });
 
-describe('parseKanaReferences', () => {
-  it('keeps every median of a well-formed file', () => {
-    expect(parseKanaReferences({ し: [[[0.4, 0.1], [0.5, 0.9]]] })).toEqual({ し: [[[0.4, 0.1], [0.5, 0.9]]] });
-  });
-
-  it.each([
-    ['a file that is not an object', [], 'references'],
-    ['a kana without a stroke list', { し: 'x' }, 'references.し'],
-    ['a stroke that is not a point list', { し: [3] }, 'references.し[0]'],
-    ['a stroke with no points', { し: [[]] }, 'references.し[0]'],
-    ['a point that is not an [x, y] pair', { し: [[[0.4]]] }, 'references.し[0][0]'],
-    ['a coordinate that is not a finite number', { し: [[[0.4, 'y']]] }, 'references.し[0][0]'],
-  ])('rejects %s, naming where', (_, input, path) => {
-    expect(() => parseKanaReferences(input)).toThrow(`${path}:`);
+describe('KANA_REFERENCE_STROKES', () => {
+  it('is frozen all the way down, so no caller can corrupt the shared reference', () => {
+    expect(Object.isFrozen(KANA_REFERENCE_STROKES)).toBe(true);
+    for (const strokes of Object.values(KANA_REFERENCE_STROKES)) {
+      expect(Object.isFrozen(strokes)).toBe(true);
+      for (const stroke of strokes) {
+        expect(Object.isFrozen(stroke)).toBe(true);
+        for (const point of stroke) expect(Object.isFrozen(point)).toBe(true);
+      }
+    }
   });
 });
