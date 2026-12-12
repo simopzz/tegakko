@@ -1,3 +1,5 @@
+import { KANA_CARDS } from './domain/kana-cards';
+
 export interface RateBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
@@ -25,14 +27,14 @@ export interface WorkerContext {
 
 const MAX_BODY_BYTES = 1_048_576;
 const MODEL = 'claude-opus-5-5';
-// A Set can't be frozen, so the type is what stops a caller mutating this
-// shared module state (docs/agents/coding-standards.md rule 6).
-const GRAPHEMES: ReadonlySet<string> = new Set([
-  ...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんがぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ',
-  ...'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポ',
-  ...['きしちにひみりぎじびぴ', 'キシチニヒミリギジビピ'].flatMap((row) => [...row].flatMap((base) => [...'ゃゅょ'].map((suffix) => `${base}${suffix}`))),
-  ...['きしちにひみりぎじびぴ', 'キシチニヒミリギジビピ'].flatMap((row) => [...row].flatMap((base) => [...'ャュョ'].map((suffix) => `${base}${suffix}`))),
-]);
+const DAILY_LIMIT = 100;
+const DAY_MS = 86_400_000;
+const DAY_SECONDS = DAY_MS / 1000;
+// The kana half of the app's catalog only: `domain/cards.ts` would pull the
+// 2,211-card kanji catalog into the Worker bundle. A Set can't be frozen, so
+// the type is what stops a caller mutating this shared module state
+// (docs/agents/coding-standards.md rule 6).
+const GRAPHEMES: ReadonlySet<string> = new Set(KANA_CARDS.map((card) => card.grapheme));
 
 function json(data: unknown, status = 200, headers?: HeadersInit): Response {
   return new Response(JSON.stringify(data), {
@@ -98,8 +100,13 @@ async function enforceLimits(request: Request, env: Env, ctx: WorkerContext): Pr
     new Request('https://limiter/check', { method: 'POST', body: String(Date.now()) }),
   );
   if (!strict.ok) return json({ status: 'unavailable', reason: 'The service could not check its usage limit.' }, 503);
-  const result = await strict.json() as { allowed?: unknown };
-  if (result.allowed !== true) return json({ status: 'unavailable', reason: 'Daily check limit reached. Try again tomorrow.' }, 429, { 'retry-after': '3600' });
+  const result = await strict.json() as { allowed?: unknown; retryAfterSeconds?: unknown };
+  if (result.allowed !== true) {
+    const wait = typeof result.retryAfterSeconds === 'number' && result.retryAfterSeconds >= 1
+      ? Math.ceil(result.retryAfterSeconds)
+      : DAY_SECONDS;
+    return json({ status: 'unavailable', reason: 'Daily check limit reached. Try again later.' }, 429, { 'retry-after': String(wait) });
+  }
   return null;
 }
 
@@ -178,17 +185,20 @@ export class StrictIpLimiter {
 
   async fetch(request: Request): Promise<Response> {
     const now = Number(await request.text());
-    const allowed = await this.state.storage.transaction(async (transaction) => {
+    const verdict = await this.state.storage.transaction(async (transaction) => {
       const saved = await transaction.get<number[]>('timestamps') ?? [];
-      const active = saved.filter((timestamp) => timestamp > now - 86_400_000);
-      if (active.length >= 100) {
+      const active = saved.filter((timestamp) => timestamp > now - DAY_MS);
+      if (active.length >= DAILY_LIMIT) {
         await transaction.put('timestamps', active);
-        return false;
+        // The next check is allowed once the oldest counted one leaves the
+        // window, so that is the honest wait, not a fixed hour or a day.
+        const oldest = Math.min(...active);
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((oldest + DAY_MS - now) / 1000)) };
       }
       active.push(now);
       await transaction.put('timestamps', active);
-      return true;
+      return { allowed: true };
     });
-    return json({ allowed });
+    return json(verdict);
   }
 }
