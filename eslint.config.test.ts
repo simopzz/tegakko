@@ -87,8 +87,8 @@ describe('eslint.config.js hexagonal boundary zones', () => {
           errors: [{ messageId: 'zone' }],
         },
         {
-          // auto-grade/ -> ink/: auto-grade once shipped without a zone, and
-          // this exact import passed lint.
+          // auto-grade/ -> ink/: sibling-adapter import from the newest
+          // adapter zone.
           filename: abs('src/adapters/auto-grade/worker-auto-grader.ts'),
           code: "import '../ink/canvas-ink-surface';",
           options: [{ zones }],

@@ -9,7 +9,7 @@ type References = Readonly<Record<string, readonly (readonly ReferencePoint[])[]
 // Frozen all the way down like KANJI_CARDS: shared module state that no
 // caller may corrupt (docs/agents/coding-standards.md rule 6).
 const REFERENCES: References = Object.freeze(Object.fromEntries(
-  Object.entries(referenceStrokes as unknown as Record<string, [number, number][][]>).map(
+  Object.entries(referenceStrokes as unknown as Record<string, ReferencePoint[][]>).map(
     ([char, strokes]) => [
       char,
       Object.freeze(strokes.map((stroke) => Object.freeze(stroke.map((point) => Object.freeze(point))))),
