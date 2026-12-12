@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { VitePWA } from 'vite-plugin-pwa';
+import { cloudflare } from '@cloudflare/vite-plugin';
 
 export default defineConfig({
   plugins: [
@@ -27,5 +28,9 @@ export default defineConfig({
         ],
       },
     }),
+    // The Worker gets its own Vite environment: under the default name, "ssr",
+    // it would inherit the ssr.external list that vite-plugin-svelte adds in
+    // dev, which the Cloudflare plugin rejects.
+    cloudflare({ viteEnvironment: { name: 'worker' } }),
   ],
 });

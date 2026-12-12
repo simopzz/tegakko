@@ -14,8 +14,9 @@ description = "Run the Vite dev server"
 run = "npm run dev"
 
 [tasks.build]
-description = "Build the PWA into dist/"
-run = "npm run build"
+description = "Build the PWA into .cloudflare/output/ and dry-run its deploy, as CI does"
+run = ["npx cf build", "npx cf deploy --prebuilt --dry-run"]
+env = { CF_SEND_TELEMETRY = "false" }
 
 [tasks.gen-icons]
 description = "Regenerate the PWA icons in public/icons (needs a python3 on PATH)"
@@ -27,7 +28,7 @@ run = "python3 scripts/gen-kanji.py"
 
 [tasks.clean]
 description = "Remove build output"
-run = "rm -rf dist dev-dist"
+run = "rm -rf .cloudflare dist dev-dist"
 
 [tasks.lint]
 description = "Run ESLint, including the hexagonal import boundary"

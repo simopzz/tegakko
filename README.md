@@ -36,9 +36,9 @@ mise run install
 mise run dev           # serves the app locally
 ```
 
-Other tasks: `mise run check` runs lint, typecheck and tests; `mise run build` builds the PWA into `dist/`.
+Other tasks: `mise run check` runs lint, typecheck and tests; `mise run build` builds the PWA into `.cloudflare/output/`.
 
-Online grading is off by default. A deployment that enables it needs the `ANTHROPIC_API_KEY` and `RATE_LIMIT_HMAC_KEY` Worker secrets; the client never receives either secret.
+Online grading is off by default. A deployment that enables it needs the `ANTHROPIC_API_KEY` and `RATE_LIMIT_HMAC_KEY` Worker secrets; the client never receives either secret. Set them on the deployed Worker with `npx cf workers secrets update`, and for local dev in an untracked `.dev.vars` file.
 
 ## License
 

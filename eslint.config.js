@@ -50,13 +50,14 @@ const tsRecommendedRules = Object.assign(
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'dev-dist/**', 'node_modules/**', 'public/**'],
+    ignores: ['.cloudflare/**', 'dist/**', 'dev-dist/**', 'node_modules/**', 'public/**'],
   },
   {
     files: [
       'src/**/*.ts',
       'vite.config.ts',
       'vitest.config.ts',
+      'cloudflare.config.ts',
       'eslint.config.js',
       'eslint.config.test.ts',
     ],
