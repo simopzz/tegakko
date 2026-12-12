@@ -47,16 +47,13 @@ function orderedDistance(ink: readonly StrokePoint[], reference: readonly Refere
   }, 0) / actual.length;
 }
 
-/** A small kana's scale in its cell: about half size, centred, as
- * genkouyoushi writes it and as the reference glyph shows it
- * (`Drill.svelte` `.glyph--small`). */
+/** Half size, centred: how genkouyoushi and the reference glyph
+ * (`Drill.svelte` `.glyph--small`) show a small kana in its cell. */
 const SMALL_KANA_SCALE = 0.5;
 
-/** A grapheme's reference medians placed on its writing row, in **cell
- * units**: x runs 0..N across N cells, y 0..1 down. One path per pen
- * stroke. Both the comparison and the drawn preview read this, so the hint
- * scores exactly the geometry the learner is shown. */
-function placedReference(grapheme: string): [number, number][][] | null {
+/** One median per pen stroke in cell units (x 0..N, y 0..1 down): the
+ * preview draws and the hint scores this same geometry. */
+export function expectedStrokePaths(grapheme: string): [number, number][][] | null {
   const chars = [...grapheme];
   const paths: [number, number][][] = [];
   for (let index = 0; index < chars.length; index++) {
@@ -78,7 +75,7 @@ function placedReference(grapheme: string): [number, number][][] | null {
  * advisory signal only; callers must keep it separate from the self-grade. */
 export function evaluateStrokeOrder(grapheme: string, strokes: readonly Stroke[]): StrokeOrderVerdict {
   if (strokes.length === 0) return 'unavailable';
-  const expected = placedReference(grapheme);
+  const expected = expectedStrokePaths(grapheme);
   if (!expected) return 'unavailable';
   if (strokes.length !== expected.length) return 'mismatch';
   // Ink is row-relative (0..1 across the row); stretch x into cell units so
@@ -97,11 +94,5 @@ export function evaluateStrokeOrder(grapheme: string, strokes: readonly Stroke[]
 /** The learner's pen-stroke count for a grapheme, or null without
  * reference data. */
 export function expectedStrokeCount(grapheme: string): number | null {
-  return placedReference(grapheme)?.length ?? null;
-}
-
-/** Expected median paths in cell units (see `placedReference`), for the
- * numbered reference replay drawn in a `0 0 N 1` viewBox. */
-export function expectedStrokePaths(grapheme: string): [number, number][][] | null {
-  return placedReference(grapheme);
+  return expectedStrokePaths(grapheme)?.length ?? null;
 }

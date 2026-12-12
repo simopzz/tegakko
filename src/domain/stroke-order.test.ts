@@ -45,7 +45,7 @@ describe('evaluateStrokeOrder', () => {
     expect(evaluateStrokeOrder('あ', flipped)).toBe('mismatch');
   });
 
-  it('rejects the right strokes written in the wrong order', () => {
+  it('rejects the right strokes written in reverse order', () => {
     expect(evaluateStrokeOrder('き', referenceInk('き').reverse())).toBe('mismatch');
   });
 });
