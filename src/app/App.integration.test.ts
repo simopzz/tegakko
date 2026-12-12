@@ -793,8 +793,8 @@ describe('App integration', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Sources' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Kanji readings and meanings' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'KANJIDIC2 project' })).toBeTruthy();
-    // Sources repeats the notice the learner accepts before the first online
-    // check, word for word, so the two can never drift apart.
+    // Sources shows the notice the learner accepts before the first online
+    // check, word for word.
     const privacy = screen.getByRole('region', { name: 'Online grading privacy' });
     expect(privacy.textContent).toContain(AUTO_GRADE_PRIVACY_NOTICE);
     await fireEvent.click(screen.getByRole('button', { name: 'Back' }));

@@ -19,9 +19,10 @@ import type { Tally } from './tally';
 // reinterpreted.
 // v4: an attempt may carry `autoGrade` (the online check's immutable verdict)
 // and `autoGradeChoice` (whether the learner accepted or overrode it), both
-// optional. v3 is still imported: it is upgraded, not reinterpreted -- its
-// attempts become v4 attempts with no evaluation, since a missing evaluation
-// means the same in both versions and nothing is fabricated to fill it.
+// optional. v3 is still imported: it is upgraded, not reinterpreted -- a v3
+// file has no evaluation fields, so its attempts become v4 attempts with no
+// evaluation and nothing is fabricated; any such field present is validated
+// exactly as in v4.
 export const EXPORT_VERSION = 4;
 
 /** A stroke in compact form: each point is an `[x, y, pressure]` triple,
