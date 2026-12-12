@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { KANA_CARDS } from './domain/kana-cards';
 import { fetchHandler, StrictIpLimiter, type Env, type WorkerContext } from './worker';
 
 function environment(): Env {
@@ -26,11 +27,14 @@ const validPayload = {
   imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l0sAAAAASUVORK5CYII=',
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('the Worker grading contract', () => {
   it('rejects a cross-origin grading request before rate limiting or provider work', async () => {
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
     const env = environment();
     // Construct the Worker request shape directly because happy-dom treats
@@ -55,7 +59,7 @@ describe('the Worker grading contract', () => {
   });
 
   it('rejects malformed or unsupported input before contacting the provider', async () => {
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
     const response = await fetchHandler(new Request('https://app.test/api/grade', {
       method: 'POST', body: JSON.stringify({ grapheme: '学', imageDataUrl: validPayload.imageDataUrl }),
@@ -64,8 +68,22 @@ describe('the Worker grading contract', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('accepts every kana the app can prompt', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] })));
+    const rejected: string[] = [];
+    for (const { grapheme } of KANA_CARDS) {
+      const response = await fetchHandler(new Request('https://app.test/api/grade', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+        body: JSON.stringify({ ...validPayload, grapheme }),
+      }), environment(), context());
+      if (response.status !== 200) rejected.push(grapheme);
+    }
+    expect(KANA_CARDS).toHaveLength(208);
+    expect(rejected).toEqual([]);
+  });
+
   it('rejects base64 that is syntactically valid but not an image before contacting the provider', async () => {
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
     const response = await fetchHandler(new Request('https://app.test/api/grade', {
       method: 'POST',
@@ -77,7 +95,7 @@ describe('the Worker grading contract', () => {
   });
 
   it('rejects a truncated PNG before contacting the provider', async () => {
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
     const response = await fetchHandler(new Request('https://app.test/api/grade', {
       method: 'POST',
@@ -89,7 +107,7 @@ describe('the Worker grading contract', () => {
   });
 
   it('rejects a request over one MiB before provider evaluation', async () => {
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
     const response = await fetchHandler(new Request('https://app.test/api/grade', {
       method: 'POST', body: 'x'.repeat(1_048_577), headers: { 'content-type': 'application/json' },
@@ -99,7 +117,7 @@ describe('the Worker grading contract', () => {
   });
 
   it('returns a retryable rate-limit response before contacting the provider', async () => {
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
     const env = environment();
     const ctx = context();
@@ -114,7 +132,7 @@ describe('the Worker grading contract', () => {
   });
 
   it('returns only the parsed verdict and evaluator metadata', async () => {
-    const fetch = vi.fn(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"mismatch","read":"め"}' }] }));
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"mismatch","read":"め"}' }] }));
     vi.stubGlobal('fetch', fetch);
     const env = environment();
     const ctx = context();
@@ -134,6 +152,29 @@ describe('the Worker grading contract', () => {
     expect(ctx.exports.StrictIpLimiter.idFromName).not.toHaveBeenCalledWith('192.0.2.3');
   });
 
+  it('maps a provider request aborted by the 10-second timeout to an unavailable response with no verdict', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(
+      () => AbortSignal.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+    );
+    const fetch = vi.fn<typeof globalThis.fetch>((_input, init) => new Promise((_resolve, reject) => {
+      const signal = init?.signal;
+      if (signal?.aborted) reject(signal.reason);
+      else signal?.addEventListener('abort', () => reject(signal.reason));
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), environment(), context());
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body).toMatchObject({ status: 'unavailable' });
+    expect(body).not.toHaveProperty('verdict');
+    expect(body).not.toHaveProperty('read');
+  });
+
   it('always uses Claude Opus 5.5 even when an obsolete model override is supplied', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] }));
     vi.stubGlobal('fetch', fetch);
@@ -148,6 +189,34 @@ describe('the Worker grading contract', () => {
       evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
     });
     expect(JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)).model).toBe('claude-opus-5-5');
+  });
+
+  it('tells a learner at the daily limit to retry when the oldest counted check leaves the 24-hour window', async () => {
+    const now = 1_800_000_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const oldest = now - 86_400_000 + 1_234_567;
+    let timestamps = [oldest, ...Array.from({ length: 99 }, (_, index) => now - index * 60_000)];
+    const limiter = new StrictIpLimiter({
+      storage: {
+        transaction: async (callback) => callback({
+          get: async <T>() => timestamps as T,
+          put: async (_key, value) => { timestamps = value as number[]; },
+        }),
+      },
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    vi.stubGlobal('fetch', fetch);
+    const ctx: WorkerContext = {
+      exports: { StrictIpLimiter: { idFromName: vi.fn(() => ({})), get: vi.fn(() => limiter) } },
+    };
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), environment(), ctx);
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('1235');
+    expect(await response.json()).toEqual({ status: 'unavailable', reason: 'Daily check limit reached. Try again later.' });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('enforces a rolling limit of one hundred checks and prunes timestamps outside 24 hours', async () => {

@@ -365,7 +365,7 @@ describe('App integration', () => {
     await new IdbSettingsRepository().save({
       ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
     });
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async () => Response.json({
       status: 'graded', verdict: 'unclear', read: null,
       evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
     })));
@@ -485,7 +485,7 @@ describe('App integration', () => {
     await new IdbSettingsRepository().save({
       ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
     });
-    const fetch = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
     let surface = fakeInkSurface();
     render(App, {
