@@ -102,9 +102,9 @@ async function enforceLimits(request: Request, env: Env, ctx: WorkerContext): Pr
   if (!strict.ok) return json({ status: 'unavailable', reason: 'The service could not check its usage limit.' }, 503);
   const result = await strict.json() as { allowed?: unknown; retryAfterSeconds?: unknown };
   if (result.allowed !== true) {
-    const wait = typeof result.retryAfterSeconds === 'number' && result.retryAfterSeconds >= 1
-      ? Math.ceil(result.retryAfterSeconds)
-      : DAY_SECONDS;
+    // StrictIpLimiter already rounds to whole seconds; a reply without a wait
+    // falls back to the longest one the rolling window can impose.
+    const wait = typeof result.retryAfterSeconds === 'number' ? result.retryAfterSeconds : DAY_SECONDS;
     return json({ status: 'unavailable', reason: 'Daily check limit reached. Try again later.' }, 429, { 'retry-after': String(wait) });
   }
   return null;
@@ -190,8 +190,7 @@ export class StrictIpLimiter {
       const active = saved.filter((timestamp) => timestamp > now - DAY_MS);
       if (active.length >= DAILY_LIMIT) {
         await transaction.put('timestamps', active);
-        // The next check is allowed once the oldest counted one leaves the
-        // window, so that is the honest wait, not a fixed hour or a day.
+        // The next check is allowed once the oldest counted one leaves the window.
         const oldest = Math.min(...active);
         return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((oldest + DAY_MS - now) / 1000)) };
       }
