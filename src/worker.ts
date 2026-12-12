@@ -12,9 +12,15 @@ export interface DurableObjectNamespace {
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   APP_RATE_LIMITER: RateBinding;
-  STRICT_LIMITER: DurableObjectNamespace;
   ANTHROPIC_API_KEY: string;
   RATE_LIMIT_HMAC_KEY: string;
+}
+
+/** The Worker's own Durable Object classes, reached through `ctx.exports`
+ * rather than an env binding so that each Preview gets an isolated limiter
+ * instead of sharing the deployed Worker's. */
+export interface WorkerContext {
+  exports: { StrictIpLimiter: DurableObjectNamespace };
 }
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -78,14 +84,15 @@ async function hmacIp(ip: string, secret: string): Promise<string> {
   return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function enforceLimits(request: Request, env: Env): Promise<Response | null> {
+async function enforceLimits(request: Request, env: Env, ctx: WorkerContext): Promise<Response | null> {
   const ip = request.headers.get('CF-Connecting-IP');
   if (!ip) return json({ status: 'unavailable', reason: 'The service could not verify this request.' }, 503);
   if (!env.RATE_LIMIT_HMAC_KEY) return json({ status: 'unavailable', reason: 'The service is not configured for privacy-safe abuse prevention.' }, 503);
   const approximate = await env.APP_RATE_LIMITER.limit({ key: ip });
   if (!approximate.success) return json({ status: 'unavailable', reason: 'Too many checks. Try again shortly.' }, 429, { 'retry-after': '60' });
   const digest = await hmacIp(ip, env.RATE_LIMIT_HMAC_KEY);
-  const strict = await env.STRICT_LIMITER.get(env.STRICT_LIMITER.idFromName(digest)).fetch(
+  const limiter = ctx.exports.StrictIpLimiter;
+  const strict = await limiter.get(limiter.idFromName(digest)).fetch(
     new Request('https://limiter/check', { method: 'POST', body: String(Date.now()) }),
   );
   if (!strict.ok) return json({ status: 'unavailable', reason: 'The service could not check its usage limit.' }, 503);
@@ -130,7 +137,7 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
   }
 }
 
-export async function fetchHandler(request: Request, env: Env): Promise<Response> {
+export async function fetchHandler(request: Request, env: Env, ctx: WorkerContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== '/api/grade') return env.ASSETS.fetch(request);
   const origin = request.headers.get('Origin');
@@ -150,7 +157,7 @@ export async function fetchHandler(request: Request, env: Env): Promise<Response
   if (typeof body.grapheme !== 'string' || !GRAPHEMES.has(body.grapheme) || !validImage(body.imageDataUrl)) {
     return json({ error: 'unsupported_or_malformed_request' }, 400);
   }
-  const limitFailure = await enforceLimits(request, env);
+  const limitFailure = await enforceLimits(request, env, ctx);
   if (limitFailure) return limitFailure;
   return evaluate(body.imageDataUrl, body.grapheme, env);
 }

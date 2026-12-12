@@ -21,10 +21,12 @@ export default defineConfig(({ isPreview }) => ({
         namespace: isPreview ? '1002' : '1001',
         simple: { limit: 10, period: 60 },
       }),
-      STRICT_LIMITER: bindings.durableObject({ worker: 'tegakko', exportName: 'StrictIpLimiter' }),
       ANTHROPIC_API_KEY: bindings.secret(),
       RATE_LIMIT_HMAC_KEY: bindings.secret(),
     },
+    // src/worker.ts reaches this class through ctx.exports, not an env
+    // binding: a named binding would target the deployed Worker, so
+    // Previews would share production's per-address limits.
     exports: {
       StrictIpLimiter: exports.durableObject({ storage: 'sqlite' }),
     },
