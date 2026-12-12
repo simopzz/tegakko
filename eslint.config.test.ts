@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { Linter, RuleTester } from 'eslint';
@@ -86,6 +87,14 @@ describe('eslint.config.js hexagonal boundary zones', () => {
           errors: [{ messageId: 'zone' }],
         },
         {
+          // auto-grade/ -> ink/: auto-grade once shipped without a zone, and
+          // this exact import passed lint.
+          filename: abs('src/adapters/auto-grade/worker-auto-grader.ts'),
+          code: "import '../ink/canvas-ink-surface';",
+          options: [{ zones }],
+          errors: [{ messageId: 'zone' }],
+        },
+        {
           // domain/ -> adapters/: new domainPurityZones zone, first `from`
           // entry (./src/adapters/**).
           filename: abs('src/domain/cards.ts'),
@@ -121,6 +130,17 @@ describe('eslint.config.js hexagonal boundary zones', () => {
         },
       ],
     });
+  });
+
+  // A zone is per directory, so a new adapter is unguarded until someone
+  // remembers to add one. This makes forgetting fail instead.
+  it('has a zone for every adapter directory', () => {
+    const adapters = readdirSync(abs('src/adapters'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => `./src/adapters/${entry.name}`);
+    const targets = adapterZones.map((zone) => zone.target);
+
+    expect(adapters.filter((adapter) => !targets.includes(adapter))).toEqual([]);
   });
 
   // The RuleTester checks above hand the rule and zones straight to
@@ -160,6 +180,9 @@ describe('eslint.config.js hexagonal boundary zones', () => {
     // entries, or the new domain/ports `.svelte` entries, would pass every
     // check above silently. These fill that gap.
     expect(violations('src/adapters/ui/screens.ts', "import '../persistence/db';")).toHaveLength(1);
+    expect(
+      violations('src/adapters/auto-grade/worker-auto-grader.ts', "import '../ink/canvas-ink-surface';"),
+    ).toHaveLength(1);
     expect(
       violations('src/adapters/persistence/tally-repository.ts', "import './db';"),
     ).toHaveLength(0);
