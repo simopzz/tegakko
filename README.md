@@ -24,7 +24,7 @@ The app is a local-first PWA for handwriting practice, with scope selection, dri
 
 TypeScript, Svelte 5 and Vite, with IndexedDB via [idb](https://github.com/jakearchibald/idb). The PWA is hosted on Cloudflare Workers.
 
-Kanji readings and meanings are adapted from KANJIDIC2 (© James William Breen and EDRDG, CC BY-SA 4.0). JLPT levels use Jonathan Waller's lists (CC BY), via the [JLPT Vocabulary mirror](https://github.com/Bluskyo/JLPT_Vocabulary). Full acknowledgments and license links are available in the app under Settings → Sources.
+Kanji readings and meanings are adapted from KANJIDIC2 (© James William Breen and EDRDG, CC BY-SA 4.0). JLPT levels use Jonathan Waller's lists (CC BY), via the [JLPT Vocabulary mirror](https://github.com/Bluskyo/JLPT_Vocabulary). Kana stroke-order references are median centerlines extracted from [animCJK](https://github.com/parsimonhi/animCJK)'s kana SVG files (© 2016–2026 FM-SH, LGPL-3.0-or-later). Full acknowledgments and license links are available in the app under Settings → Sources.
 
 ## Running it
 

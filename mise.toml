@@ -26,6 +26,10 @@ run = "python3 scripts/gen-icons.py"
 description = "Regenerate the committed N5-N1 kanji catalog in src/domain (needs network + a python3 on PATH)"
 run = "python3 scripts/gen-kanji.py"
 
+[tasks.gen-kana-strokes]
+description = "Regenerate the committed kana stroke-order references in src/domain from animCJK's kana SVGs (needs network + a python3 on PATH)"
+run = "python3 scripts/extract-kana-reference-strokes.py"
+
 [tasks.clean]
 description = "Remove build output"
 run = "rm -rf .cloudflare dist dev-dist"

@@ -41,3 +41,17 @@ GNU describes two ways to address the BY-SA issue:
 **Decision:** the owner chose GPL-3.0-only for the combined project, avoiding the additional GPLv3 §14 proxy arrangement. The app now includes a dedicated Sources screen reachable from Settings with EDRDG/KANJIDIC2 and JLPT-list credits and license links. The catalog generator and generated header retain the upstream attribution and state the GPLv3 compatibility choice. This is a compatibility assessment, not legal advice.
 
 EDRDG's own terms require acknowledgment of KANJIDIC2 and its source in documentation and, for smartphone and tablet apps, on a separate screen reached from a menu. The in-app Sources screen and README now provide that acknowledgment and links to the source and license terms. [EDRDG license statement](https://www.edrdg.org/edrdg/licence.html)
+
+## Compatibility check for the kana reference
+
+The kana stroke-order reference (`src/domain/kana-reference-strokes.ts`) is derived from [animCJK](https://github.com/parsimonhi/animCJK). animCJK ships its kana medians in two forms, under different licences.
+
+animCJK's [`licenses/COPYING.txt`](https://github.com/parsimonhi/animCJK/blob/master/licenses/COPYING.txt) says that "text files prefixed by 'graphics' and SVG files of AnimCJK project representing a character" may be redistributed "under the terms of the Arphic Public License", and that "all other files (and at your option SVG files of AnimCJK project representing Kana, Bopomofo or strokes)" may be redistributed under the GNU LGPL, "either version 3 of the license, or (at your option) any later version". The "at your option" LGPL clause names only *SVG files*, so it does not reach `graphicsJaKana.txt`: that file is Arphic Public License only.
+
+The FSF's [license list](https://www.gnu.org/licenses/license-list.html#Arphic) describes the Arphic Public License as "a copyleft free software license, incompatible with the GPL". The reference is imported into the GPL-3.0-only bundle, so taking the medians from `graphicsJaKana.txt` would be a licence conflict, not just an attribution duty.
+
+Each kana SVG in [`svgsJaKana/`](https://github.com/parsimonhi/animCJK/tree/master/svgsJaKana) carries its own header: "AnimCJK 2016-2026 Copyright FM-SH … under the terms of the GNU Lesser General Public License … either version 3 of the license, or (at your option) any later version". The SVGs contain the median centerlines as the `clip-path` `<path d=…>` elements. LGPLv3 section 2 lets a modified copy of the library be conveyed under the plain GNU GPL, so the extracted reference is distributed under GPL-3.0-only, whose text is already in `LICENSE`. No APL material is distributed, so no APL copy ships.
+
+KanjiVG's stroke data, the other common source, is CC BY-SA 3.0. Creative Commons lists no GPL compatibility for BY-SA 3.0 (only 4.0 has the GPLv3 path described above), and issue #87 rules it out.
+
+**Decision:** the generator (`scripts/extract-kana-reference-strokes.py`) reads only the kana SVGs, from the tarball of a pinned animCJK commit, and refuses an SVG whose header no longer grants LGPL-3.0-or-later. The generated file's header, the in-app Sources screen and the README credit animCJK and © 2016–2026 FM-SH. [ADR-0005](../adr/0005-project-licensed-under-gpl.md) records why the graphics file is avoided. This is a compatibility assessment, not legal advice.
