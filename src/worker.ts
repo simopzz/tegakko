@@ -26,7 +26,12 @@ export interface WorkerContext {
 }
 
 const MAX_BODY_BYTES = 1_048_576;
+// Rejects sampling parameters with a 400: no `temperature: 0` "for determinism".
 const MODEL = 'claude-opus-5-5';
+// The model always thinks, and thinking counts against `max_tokens`: keep it
+// short and leave room, or the reply is cut off before its JSON.
+const EFFORT = 'low';
+const MAX_TOKENS = 1024;
 const DAILY_LIMIT = 100;
 const DAY_MS = 86_400_000;
 const DAY_SECONDS = DAY_MS / 1000;
@@ -110,6 +115,9 @@ async function enforceLimits(request: Request, env: Env, ctx: WorkerContext): Pr
   return null;
 }
 
+/** A provider reply the Worker can't turn into a verdict; its message is safe to log. */
+class UnusableReply extends Error {}
+
 async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promise<Response> {
   if (!env.ANTHROPIC_API_KEY) return json({ status: 'unavailable', reason: 'The handwriting check is not configured.' }, 503);
   const { mediaType, data } = decodeBase64DataUrl(imageDataUrl);
@@ -124,8 +132,8 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 120,
-        temperature: 0,
+        max_tokens: MAX_TOKENS,
+        output_config: { effort: EFFORT },
         system: 'You judge whether handwritten kana visually represents the expected grapheme. Ignore stroke order. Reply only JSON: {"verdict":"match"|"mismatch"|"unclear","read":string|null}. Use unclear if the image is ambiguous, incomplete, or does not show legible kana.',
         messages: [{ role: 'user', content: [
           { type: 'text', text: `Expected kana: ${grapheme}. Does the handwriting match this grapheme?` },
@@ -133,15 +141,30 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
         ] }],
       }),
     });
-    if (!response.ok) return json({ status: 'unavailable', reason: response.status === 429 ? 'The handwriting service is busy. Grade yourself for now.' : 'The handwriting service could not check this attempt.' }, response.status === 429 ? 429 : 502, response.status === 429 ? { 'retry-after': '60' } : undefined);
-    const provider = await response.json() as { content?: Array<{ type?: string; text?: string }> };
+    // The status alone: the provider's body may echo the request, and the
+    // learner's handwriting stays out of the logs.
+    if (!response.ok) {
+      console.warn(`Grading provider answered HTTP ${response.status}`);
+      return json({ status: 'unavailable', reason: response.status === 429 ? 'The handwriting service is busy. Grade yourself for now.' : 'The handwriting service could not check this attempt.' }, response.status === 429 ? 429 : 502, response.status === 429 ? { 'retry-after': '60' } : undefined);
+    }
+    const provider = await response.json() as { stop_reason?: unknown; content?: Array<{ type?: string; text?: string }> };
+    const unusable = (what: string) => new UnusableReply(`${what} (stop_reason ${String(provider.stop_reason)})`);
     const text = provider.content?.find((block) => block.type === 'text')?.text;
-    if (!text) throw new Error('Empty provider result');
-    const parsed = JSON.parse(text) as { verdict?: unknown; read?: unknown };
+    if (!text) throw unusable('no text');
+    let parsed: { verdict?: unknown; read?: unknown };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      throw unusable('not JSON');
+    }
     if (!['match', 'mismatch', 'unclear'].includes(String(parsed.verdict))
-      || (parsed.read !== null && typeof parsed.read !== 'string')) throw new Error('Malformed provider result');
+      || (parsed.read !== null && typeof parsed.read !== 'string')) throw unusable('unexpected shape');
     return json({ status: 'graded', verdict: parsed.verdict, read: parsed.read, evaluator: { provider: 'anthropic', model: MODEL, version: '1' } });
-  } catch {
+  } catch (error) {
+    // Our own description or the error's name: never the reply's text, which
+    // reads the learner's handwriting, nor anything from the request.
+    const why = error instanceof UnusableReply ? error.message : String((error as { name?: unknown } | null)?.name ?? 'unknown error');
+    console.warn(`Grading provider check failed: ${why}`);
     return json({ status: 'unavailable', reason: 'The handwriting check timed out or returned an unreadable result. Grade yourself for now.' }, 502);
   }
 }

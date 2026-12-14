@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { KANA_CARDS } from './domain/kana-cards';
 import { fetchHandler, StrictIpLimiter, type Env, type WorkerContext } from './worker';
 
@@ -31,6 +31,33 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+function gradeRequest(payload: unknown = validPayload): Request {
+  return new Request('https://app.test/api/grade', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+    body: JSON.stringify(payload),
+  });
+}
+
+function verdictReply(text: string): unknown {
+  return { stop_reason: 'end_turn', content: [{ type: 'text', text }] };
+}
+
+/** Stubs the global fetch so the provider answers every call with `reply`. */
+function providerReplying(reply: unknown, init?: ResponseInit): Mock<typeof globalThis.fetch> {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(reply, init));
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+/** The JSON body of the Worker's first request to the provider. */
+function sentUpstream(fetch: Mock<typeof globalThis.fetch>): Record<string, unknown> {
+  return JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)) as Record<string, unknown>;
+}
+
+function logged(warn: Mock): string {
+  return warn.mock.calls.flat().map(String).join(' ');
+}
 
 describe('the Worker grading contract', () => {
   it('rejects a cross-origin grading request before rate limiting or provider work', async () => {
@@ -69,13 +96,10 @@ describe('the Worker grading contract', () => {
   });
 
   it('accepts every kana the app can prompt', async () => {
-    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] })));
+    providerReplying(verdictReply('{"verdict":"match","read":null}'));
     const rejected: string[] = [];
     for (const { grapheme } of KANA_CARDS) {
-      const response = await fetchHandler(new Request('https://app.test/api/grade', {
-        method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-        body: JSON.stringify({ ...validPayload, grapheme }),
-      }), environment(), context());
+      const response = await fetchHandler(gradeRequest({ ...validPayload, grapheme }), environment(), context());
       if (response.status !== 200) rejected.push(grapheme);
     }
     expect(KANA_CARDS).toHaveLength(208);
@@ -85,11 +109,7 @@ describe('the Worker grading contract', () => {
   it('rejects base64 that is syntactically valid but not an image before contacting the provider', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
-    const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-      body: JSON.stringify({ ...validPayload, imageDataUrl: 'data:image/png;base64,bm90LWltYWdl' }),
-    }), environment(), context());
+    const response = await fetchHandler(gradeRequest({ ...validPayload, imageDataUrl: 'data:image/png;base64,bm90LWltYWdl' }), environment(), context());
     expect(response.status).toBe(400);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -97,11 +117,7 @@ describe('the Worker grading contract', () => {
   it('rejects a truncated PNG before contacting the provider', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal('fetch', fetch);
-    const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-      body: JSON.stringify({ ...validPayload, imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
-    }), environment(), context());
+    const response = await fetchHandler(gradeRequest({ ...validPayload, imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=' }), environment(), context());
     expect(response.status).toBe(400);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -122,24 +138,17 @@ describe('the Worker grading contract', () => {
     const env = environment();
     const ctx = context();
     env.APP_RATE_LIMITER.limit = vi.fn(async () => ({ success: false }));
-    const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-      body: JSON.stringify(validPayload),
-    }), env, ctx);
+    const response = await fetchHandler(gradeRequest(), env, ctx);
     expect(response.status).toBe(429);
     expect(response.headers.get('retry-after')).toBe('60');
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('returns only the parsed verdict and evaluator metadata', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"mismatch","read":"め"}' }] }));
-    vi.stubGlobal('fetch', fetch);
+    const fetch = providerReplying(verdictReply('{"verdict":"mismatch","read":"め"}'));
     const env = environment();
     const ctx = context();
-    const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-      body: JSON.stringify(validPayload),
-    }), env, ctx);
+    const response = await fetchHandler(gradeRequest(), env, ctx);
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body).toEqual({
@@ -153,6 +162,7 @@ describe('the Worker grading contract', () => {
   });
 
   it('maps a provider request aborted by the 10-second timeout to an unavailable response with no verdict', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(
       () => AbortSignal.abort(new DOMException('The operation timed out.', 'TimeoutError')),
     );
@@ -162,11 +172,9 @@ describe('the Worker grading contract', () => {
       else signal?.addEventListener('abort', () => reject(signal.reason));
     }));
     vi.stubGlobal('fetch', fetch);
-    const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-      body: JSON.stringify(validPayload),
-    }), environment(), context());
+    const response = await fetchHandler(gradeRequest(), environment(), context());
     expect(timeout).toHaveBeenCalledWith(10_000);
+    expect(logged(warn)).toContain('TimeoutError');
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(response.status).toBe(502);
     const body = await response.json();
@@ -176,19 +184,62 @@ describe('the Worker grading contract', () => {
   });
 
   it('always uses Claude Opus 5.5 even when an obsolete model override is supplied', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] }));
-    vi.stubGlobal('fetch', fetch);
+    const fetch = providerReplying(verdictReply('{"verdict":"match","read":null}'));
     const env = { ...environment(), GRADE_MODEL: 'claude-3-haiku' };
     const ctx = context();
-    const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-      body: JSON.stringify(validPayload),
-    }), env, ctx);
+    const response = await fetchHandler(gradeRequest(), env, ctx);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
     });
-    expect(JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)).model).toBe('claude-opus-5-5');
+    expect(sentUpstream(fetch).model).toBe('claude-opus-5-5');
+  });
+
+  it('sends the provider no sampling parameters, which Claude Opus 5.5 rejects', async () => {
+    const fetch = providerReplying(verdictReply('{"verdict":"match","read":null}'));
+    await fetchHandler(gradeRequest(), environment(), context());
+    const sent = sentUpstream(fetch);
+    expect(sent).not.toHaveProperty('temperature');
+    expect(sent).not.toHaveProperty('top_p');
+    expect(sent).not.toHaveProperty('top_k');
+  });
+
+  it('asks for low effort and leaves the always-on thinking room to finish the verdict', async () => {
+    const fetch = providerReplying(verdictReply('{"verdict":"match","read":null}'));
+    await fetchHandler(gradeRequest(), environment(), context());
+    const sent = sentUpstream(fetch);
+    expect(sent.output_config).toEqual({ effort: 'low' });
+    expect(sent.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(sent).not.toHaveProperty('thinking');
+  });
+
+  it('logs only the HTTP status of a provider rejection, never its body or the key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    providerReplying(
+      { type: 'error', error: { type: 'invalid_request_error', message: 'temperature is deprecated for this model.' } },
+      { status: 400 },
+    );
+    const response = await fetchHandler(gradeRequest(), environment(), context());
+    expect(response.status).toBe(502);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(logged(warn)).toContain('400');
+    expect(logged(warn)).not.toContain('deprecated');
+    expect(logged(warn)).not.toContain('test-key');
+  });
+
+  it.each([
+    ['a reply cut off by max_tokens before any text', { stop_reason: 'max_tokens', content: [{ type: 'thinking', thinking: '' }] }, ['max_tokens', 'no text']],
+    ['a reply that is not JSON', verdictReply('Looks like リャ to me.'), ['end_turn', 'not JSON']],
+    ['a reply with an unknown verdict', verdictReply('{"verdict":"maybe","read":"リャ"}'), ['end_turn', 'unexpected shape']],
+  ])('logs why %s was unusable, never its text', async (_case, reply, expected) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    providerReplying(reply);
+    const response = await fetchHandler(gradeRequest(), environment(), context());
+    expect(response.status).toBe(502);
+    expect(warn).toHaveBeenCalledTimes(1);
+    for (const part of expected) expect(logged(warn)).toContain(part);
+    expect(logged(warn)).not.toContain('リャ');
+    expect(logged(warn)).not.toContain('test-key');
   });
 
   it('tells a learner at the daily limit to retry when the oldest counted check leaves the 24-hour window', async () => {
@@ -209,10 +260,7 @@ describe('the Worker grading contract', () => {
     const ctx: WorkerContext = {
       exports: { StrictIpLimiter: { idFromName: vi.fn(() => ({})), get: vi.fn(() => limiter) } },
     };
-    const response = await fetchHandler(new Request('https://app.test/api/grade', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
-      body: JSON.stringify(validPayload),
-    }), environment(), ctx);
+    const response = await fetchHandler(gradeRequest(), environment(), ctx);
     expect(response.status).toBe(429);
     expect(response.headers.get('retry-after')).toBe('1235');
     expect(await response.json()).toEqual({ status: 'unavailable', reason: 'Daily check limit reached. Try again later.' });
