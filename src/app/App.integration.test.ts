@@ -45,6 +45,20 @@ function findSummaryHeading(): Promise<HTMLElement> {
   return within(screen.getByRole('main')).findByRole('heading', { name: 'Session summary' });
 }
 
+// Installs a global fetch that rejects a foreign `this` the way browsers do
+// ("Illegal invocation"), so the app's real default grader is exercised.
+// Returns the inner fake for asserting calls.
+function stubBrowserFetch(impl?: typeof globalThis.fetch) {
+  const fake = vi.fn<typeof globalThis.fetch>(impl);
+  vi.stubGlobal('fetch', function (this: unknown, ...args: Parameters<typeof globalThis.fetch>) {
+    if (this !== undefined && this !== globalThis) {
+      throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+    }
+    return fake(...args);
+  });
+  return fake;
+}
+
 describe('App integration', () => {
   // The rebuilt Scope picker: scripts are a multi-select, each selected
   // script gets its own Set row, and session sizes are fixed counts.
@@ -246,11 +260,10 @@ describe('App integration', () => {
       autoGradeEnabled: true,
       autoGradePrivacyAccepted: false,
     });
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({
+    const fetch = stubBrowserFetch(async () => new Response(JSON.stringify({
       status: 'graded', verdict: 'match', read: null,
       evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
-    vi.stubGlobal('fetch', fetch);
     const context = {
       fillStyle: '', strokeStyle: '', lineCap: '', lineJoin: '', lineWidth: 0,
       fillRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
@@ -298,8 +311,7 @@ describe('App integration', () => {
     await new IdbSettingsRepository().save({
       ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
     });
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response('unexpected', { status: 500 }));
-    vi.stubGlobal('fetch', fetch);
+    const fetch = stubBrowserFetch(async () => new Response('unexpected', { status: 500 }));
     const surface = fakeInkSurface();
     render(App, { inkSurfaceFactory: () => surface });
     await screen.findByText('What would you like to write?');
@@ -331,8 +343,7 @@ describe('App integration', () => {
     await new IdbSettingsRepository().save({
       ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
     });
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw new TypeError('offline'); });
-    vi.stubGlobal('fetch', fetch);
+    stubBrowserFetch(async () => { throw new TypeError('offline'); });
     const surface = fakeInkSurface();
     render(App, { inkSurfaceFactory: () => surface });
     await screen.findByText('What would you like to write?');
@@ -365,10 +376,10 @@ describe('App integration', () => {
     await new IdbSettingsRepository().save({
       ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
     });
-    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async () => Response.json({
+    stubBrowserFetch(async () => Response.json({
       status: 'graded', verdict: 'unclear', read: null,
       evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
-    })));
+    }));
     const surface = fakeInkSurface();
     render(App, { inkSurfaceFactory: () => surface });
     await screen.findByText('What would you like to write?');
@@ -398,11 +409,10 @@ describe('App integration', () => {
     await new IdbSettingsRepository().save({
       ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
     });
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({
+    const fetch = stubBrowserFetch(async () => Response.json({
       status: 'graded', verdict: 'match', read: null,
       evaluator: { provider: 'anthropic', model: 'claude-opus-5-5', version: '1' },
     }));
-    vi.stubGlobal('fetch', fetch);
     const context = {
       fillStyle: '', strokeStyle: '', lineCap: '', lineJoin: '', lineWidth: 0,
       fillRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
@@ -485,8 +495,7 @@ describe('App integration', () => {
     await new IdbSettingsRepository().save({
       ...DEFAULT_SETTINGS, penCheckShown: true, autoGradeEnabled: true, autoGradePrivacyAccepted: true,
     });
-    const fetch = vi.fn<typeof globalThis.fetch>();
-    vi.stubGlobal('fetch', fetch);
+    const fetch = stubBrowserFetch();
     let surface = fakeInkSurface();
     render(App, {
       inkSurfaceFactory: () => {
