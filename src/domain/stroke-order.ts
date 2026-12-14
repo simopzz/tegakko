@@ -67,6 +67,11 @@ export function expectedStrokePaths(grapheme: string): [number, number][][] | nu
   return paths;
 }
 
+/** How far, in cells, one pen stroke may sit from its own reference stroke:
+ * above realistic wobble, below any neighbour swap but near-identical ones
+ * (dakuten, half-size ョ), per a sweep of the kana catalog. */
+const STROKE_TOLERANCE = 0.12;
+
 /** Compares pen strokes to the licensed kana median centerlines. It is an
  * advisory signal only; callers must keep it separate from the self-grade. */
 export function evaluateStrokeOrder(grapheme: string, strokes: readonly Stroke[]): StrokeOrderVerdict {
@@ -85,14 +90,6 @@ export function evaluateStrokeOrder(grapheme: string, strokes: readonly Stroke[]
   ) <= STROKE_TOLERANCE);
   return withinTolerance ? 'match' : 'mismatch';
 }
-
-/** How far, in cells, one pen stroke may sit from its own reference stroke.
- * Picked from a sweep of the whole kana catalogue: an exact trace scores 0
- * and a ±0.03 jitter with a ±0.05 stroke shift at most 0.093; swapping two
- * neighbouring strokes scores 0.128 or more, except the swaps that are
- * geometrically near-invisible (the two dakuten marks, at most 0.115, and
- * the two inner strokes of a half-size ョ, at most 0.112), which pass. */
-const STROKE_TOLERANCE = 0.12;
 
 /** The learner's pen-stroke count for a grapheme, or null without
  * reference data. */

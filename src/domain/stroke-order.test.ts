@@ -43,13 +43,14 @@ function wobbledInk(grapheme: string, random: () => number): Stroke[] {
   return trace(paths, [...grapheme].length);
 }
 
-const CATALOGUE_KANA = [...new Set(KANA_CARDS.map((card) => card.grapheme))];
+const CATALOG_KANA = [...new Set(KANA_CARDS.map((card) => card.grapheme))];
 
-/** `ink` with pen strokes `stroke` and `stroke + 1` (1-based) written in
- * each other's place. */
-function swapped(ink: Stroke[], stroke: number): Stroke[] {
+/** `ink` with pen strokes `strokeNumber` and `strokeNumber + 1` (1-based)
+ * written in each other's place. */
+function swapped(ink: Stroke[], strokeNumber: number): Stroke[] {
   const result = [...ink];
-  [result[stroke - 1], result[stroke]] = [result[stroke]!, result[stroke - 1]!];
+  const [first, second] = [strokeNumber - 1, strokeNumber];
+  [result[first], result[second]] = [result[second]!, result[first]!];
   return result;
 }
 
@@ -74,24 +75,21 @@ describe('evaluateStrokeOrder', () => {
     expect(evaluateStrokeOrder(grapheme, referenceInk(grapheme))).toBe('match');
   });
 
-  it('matches every kana in the catalogue traced exactly', () => {
-    expect(CATALOGUE_KANA).toHaveLength(208);
-    const mismatched = CATALOGUE_KANA.filter((grapheme) => evaluateStrokeOrder(grapheme, referenceInk(grapheme)) !== 'match');
+  it('matches every kana in the catalog traced exactly', () => {
+    expect(CATALOG_KANA).toHaveLength(208);
+    const mismatched = CATALOG_KANA.filter((grapheme) => evaluateStrokeOrder(grapheme, referenceInk(grapheme)) !== 'match');
     expect(mismatched).toEqual([]);
   });
 
-  it('matches every kana in the catalogue traced with a realistic wobble', () => {
+  it('matches every kana in the catalog traced with a realistic wobble', () => {
     const random = seededRandom(1);
-    const mismatched = CATALOGUE_KANA.flatMap((grapheme) => Array.from({ length: 5 }, () => grapheme))
+    const mismatched = CATALOG_KANA.flatMap((grapheme) => Array.from({ length: 5 }, () => grapheme))
       .filter((grapheme) => evaluateStrokeOrder(grapheme, wobbledInk(grapheme, random)) !== 'match');
     expect(mismatched).toEqual([]);
   });
 
-  // Some swaps leave the ink geometrically almost unchanged, so the hint
-  // cannot tell them apart from a wobbly correct trace, and calling them
-  // wrong would also flag honest wobble. Both dakuten marks are the same
-  // short tick, and the two inner strokes of a half-size ョ are two short
-  // parallel bars a few hundredths of a cell apart.
+  // These swaps leave the ink almost unchanged (two identical dakuten ticks,
+  // two short bars of a half-size ョ), so rejecting them would also reject wobble.
   it.each([
     ['が', 4],
     ['ぎ', 5],
