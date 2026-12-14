@@ -26,7 +26,16 @@ export interface WorkerContext {
 }
 
 const MAX_BODY_BYTES = 1_048_576;
+// This model rejects sampling parameters (`temperature`, `top_p`, `top_k`)
+// with a 400, so the request sends none: adding `temperature: 0` "for
+// determinism" makes every check fail. Its thinking can't be turned off
+// either (`thinking: {type: "disabled"}` is a 400) and counts against
+// `max_tokens`, so the request asks for low effort and leaves room: at 120
+// tokens about half the checks were cut off before the JSON, and a live
+// low-effort check spent up to 262.
 const MODEL = 'claude-opus-5-5';
+const EFFORT = 'low';
+const MAX_TOKENS = 1024;
 const DAILY_LIMIT = 100;
 const DAY_MS = 86_400_000;
 const DAY_SECONDS = DAY_MS / 1000;
@@ -124,8 +133,8 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 120,
-        temperature: 0,
+        max_tokens: MAX_TOKENS,
+        output_config: { effort: EFFORT },
         system: 'You judge whether handwritten kana visually represents the expected grapheme. Ignore stroke order. Reply only JSON: {"verdict":"match"|"mismatch"|"unclear","read":string|null}. Use unclear if the image is ambiguous, incomplete, or does not show legible kana.',
         messages: [{ role: 'user', content: [
           { type: 'text', text: `Expected kana: ${grapheme}. Does the handwriting match this grapheme?` },
@@ -133,7 +142,12 @@ async function evaluate(imageDataUrl: string, grapheme: string, env: Env): Promi
         ] }],
       }),
     });
-    if (!response.ok) return json({ status: 'unavailable', reason: response.status === 429 ? 'The handwriting service is busy. Grade yourself for now.' : 'The handwriting service could not check this attempt.' }, response.status === 429 ? 429 : 502, response.status === 429 ? { 'retry-after': '60' } : undefined);
+    // The status alone: the provider's body may echo the request, and the
+    // learner's handwriting stays out of the logs.
+    if (!response.ok) {
+      console.warn(`Grading provider answered HTTP ${response.status}`);
+      return json({ status: 'unavailable', reason: response.status === 429 ? 'The handwriting service is busy. Grade yourself for now.' : 'The handwriting service could not check this attempt.' }, response.status === 429 ? 429 : 502, response.status === 429 ? { 'retry-after': '60' } : undefined);
+    }
     const provider = await response.json() as { content?: Array<{ type?: string; text?: string }> };
     const text = provider.content?.find((block) => block.type === 'text')?.text;
     if (!text) throw new Error('Empty provider result');

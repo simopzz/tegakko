@@ -191,6 +191,51 @@ describe('the Worker grading contract', () => {
     expect(JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)).model).toBe('claude-opus-5-5');
   });
 
+  it('sends the provider no sampling parameters, which Claude Opus 5.5 rejects', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] }));
+    vi.stubGlobal('fetch', fetch);
+    await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), environment(), context());
+    const sent = JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(sent).not.toHaveProperty('temperature');
+    expect(sent).not.toHaveProperty('top_p');
+    expect(sent).not.toHaveProperty('top_k');
+  });
+
+  it('asks for low effort and leaves the always-on thinking room to finish the verdict', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ content: [{ type: 'text', text: '{"verdict":"match","read":null}' }] }));
+    vi.stubGlobal('fetch', fetch);
+    await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), environment(), context());
+    const sent = JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(sent.output_config).toEqual({ effort: 'low' });
+    // A live low-effort check spent up to 262 tokens, thinking included.
+    expect(sent.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(sent).not.toHaveProperty('thinking');
+  });
+
+  it('logs only the HTTP status of a provider rejection, never its body or the key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async () => Response.json(
+      { type: 'error', error: { type: 'invalid_request_error', message: 'temperature is deprecated for this model.' } },
+      { status: 400 },
+    )));
+    const response = await fetchHandler(new Request('https://app.test/api/grade', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.3' },
+      body: JSON.stringify(validPayload),
+    }), environment(), context());
+    expect(response.status).toBe(502);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const logged = warn.mock.calls.flat().map(String).join(' ');
+    expect(logged).toContain('400');
+    expect(logged).not.toContain('deprecated');
+    expect(logged).not.toContain('test-key');
+  });
+
   it('tells a learner at the daily limit to retry when the oldest counted check leaves the 24-hour window', async () => {
     const now = 1_800_000_000_000;
     vi.spyOn(Date, 'now').mockReturnValue(now);
