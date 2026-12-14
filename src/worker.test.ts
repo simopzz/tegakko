@@ -213,7 +213,6 @@ describe('the Worker grading contract', () => {
     }), environment(), context());
     const sent = JSON.parse(String((fetch.mock.calls[0]?.[1] as RequestInit).body)) as Record<string, unknown>;
     expect(sent.output_config).toEqual({ effort: 'low' });
-    // A live low-effort check spent up to 262 tokens, thinking included.
     expect(sent.max_tokens).toBeGreaterThanOrEqual(1024);
     expect(sent).not.toHaveProperty('thinking');
   });

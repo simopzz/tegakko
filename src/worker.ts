@@ -26,14 +26,10 @@ export interface WorkerContext {
 }
 
 const MAX_BODY_BYTES = 1_048_576;
-// This model rejects sampling parameters (`temperature`, `top_p`, `top_k`)
-// with a 400, so the request sends none: adding `temperature: 0` "for
-// determinism" makes every check fail. Its thinking can't be turned off
-// either (`thinking: {type: "disabled"}` is a 400) and counts against
-// `max_tokens`, so the request asks for low effort and leaves room: at 120
-// tokens about half the checks were cut off before the JSON, and a live
-// low-effort check spent up to 262.
+// Rejects sampling parameters with a 400: no `temperature: 0` "for determinism".
 const MODEL = 'claude-opus-5-5';
+// The model always thinks, and thinking counts against `max_tokens`: keep it
+// short and leave room, or the reply is cut off before its JSON.
 const EFFORT = 'low';
 const MAX_TOKENS = 1024;
 const DAILY_LIMIT = 100;
