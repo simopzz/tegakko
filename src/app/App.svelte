@@ -19,6 +19,7 @@
   import { IdbTallyRepository } from '../adapters/persistence/tally-repository';
   import { IdbSessionRepository } from '../adapters/persistence/session-repository';
   import { CanvasInkSurface } from '../adapters/ink/canvas-ink-surface';
+  import { WorkerAutoGrader } from '../adapters/auto-grade/worker-auto-grader';
   import { JsonProgressExporter } from '../adapters/io/json-progress-exporter';
   import { JsonProgressImporter } from '../adapters/io/json-progress-importer';
   import { IdbProgressReplacer } from '../adapters/persistence/progress-replacer';
@@ -65,6 +66,7 @@
   const scopePreview = new ScopePreview(tallyRepository);
   const sessionHistory = new SessionHistory(sessionRepository);
   const settingsStore = new SettingsStore(settingsRepository);
+  const autoGrader = new WorkerAutoGrader();
   const backup = new Backup(progressExporter, progressImporter);
 
   function createInkSurfaceFactory(): InkSurface {
@@ -102,6 +104,9 @@
   // while Drill is mounted (no nav path exists), so this never needs a
   // live-reload mid-drill.
   let idleTimeoutMs = $state<number>(DEFAULT_SETTINGS.idleTimeoutMs);
+  let autoGradeEnabled = $state(DEFAULT_SETTINGS.autoGradeEnabled);
+  let strokeOrderHintsEnabled = $state(DEFAULT_SETTINGS.strokeOrderHintsEnabled);
+  let autoGradePrivacyAccepted = $state(DEFAULT_SETTINGS.autoGradePrivacyAccepted);
   // Set by `handleDrillClose` when a Drill session closes (any reason);
   // drives the `summary` screen below and is cleared on "Another round".
   let summary = $state<SessionSummaryView | null>(null);
@@ -143,6 +148,9 @@
       if (result.ok) {
         widthPreset = result.value.widthPreset;
         idleTimeoutMs = result.value.idleTimeoutMs;
+        autoGradeEnabled = result.value.autoGradeEnabled;
+        strokeOrderHintsEnabled = result.value.strokeOrderHintsEnabled;
+        autoGradePrivacyAccepted = result.value.autoGradePrivacyAccepted;
       }
       ready = true;
     });
@@ -222,6 +230,12 @@
     inkSurface?.setWidthPreset(preset);
   }
 
+  async function handlePrivacyAccepted(): Promise<void> {
+    autoGradePrivacyAccepted = true;
+    const current = await settingsStore.load();
+    if (current.ok) await settingsStore.save({ ...current.value, autoGradePrivacyAccepted: true });
+  }
+
   // The one top bar's per-screen config (docs/design.md): one back control,
   // one title, and History/Settings offered from exactly this bar wherever
   // they are offered at all. Drill is absent -- it renders its own
@@ -282,6 +296,8 @@
         settings={settingsStore}
         {backup}
         onPresetChange={handlePresetChange}
+        onAutoGradeChange={(enabled) => (autoGradeEnabled = enabled)}
+        onStrokeOrderHintsChange={(enabled) => (strokeOrderHintsEnabled = enabled)}
         onSources={handleOpenSources}
         onModalChange={(open) => (settingsModal = open)}
         inkSurfaceFactory={inkSurfaceFactory}
@@ -289,7 +305,15 @@
     {:else if screen === 'sources'}
       <Sources />
     {:else if screen === 'drill' && drillSession && inkSurface}
-      <Drill {drillSession} {inkSurface} />
+      <Drill
+        {drillSession}
+        {inkSurface}
+        {autoGrader}
+        {autoGradeEnabled}
+        {strokeOrderHintsEnabled}
+        {autoGradePrivacyAccepted}
+        onPrivacyAccepted={handlePrivacyAccepted}
+      />
     {:else if screen === 'summary' && summary}
       <SessionSummary {summary} onAgain={handleSummaryAgain} />
     {:else if screen === 'history'}

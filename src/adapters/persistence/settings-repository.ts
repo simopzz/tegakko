@@ -20,7 +20,10 @@ export class IdbSettingsRepository implements SettingsRepository {
     try {
       db = await openTegakkoDb();
       const stored = await db.get(SETTINGS_STORE, SETTINGS_KEY);
-      return ok(stored ?? { ...DEFAULT_SETTINGS });
+      // Older local settings records predate the optional grading controls.
+      // Merge defaults on read so upgrading preserves the learner's existing
+      // preferences and safely opts them out of online evaluation.
+      return ok({ ...DEFAULT_SETTINGS, ...stored });
     } catch (cause) {
       return err(toError(cause, 'Failed to read settings'));
     } finally {

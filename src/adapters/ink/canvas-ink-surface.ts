@@ -28,6 +28,7 @@
 // persisted and replayed at any viewport size.
 
 import type { InkSurface } from '../../ports/ink-surface';
+import { renderStrokesForGrading } from './render-strokes';
 import type { Stroke, StrokePoint, StrokeTiming } from '../../domain/ink';
 import { pressureToWidth } from '../../domain/ink';
 import type { WidthPreset } from '../../domain/settings';
@@ -230,6 +231,10 @@ export class CanvasInkSurface implements InkSurface {
   setCellCount(count: number): void {
     this.cellCount = Math.max(1, count);
     this.redraw();
+  }
+
+  renderForGrading(strokes: readonly Stroke[], cellCount: number): string {
+    return renderStrokesForGrading(strokes, cellCount);
   }
 
   // ---- geometry -------------------------------------------------------

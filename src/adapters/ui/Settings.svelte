@@ -16,6 +16,7 @@
   import { handleRadioKeys } from './radio-keys';
   import type { InkSurface } from '../../ports/ink-surface';
   import { DEFAULT_SETTINGS, type Settings, type WidthPreset } from '../../domain/settings';
+  import { AUTO_GRADE_PRIVACY_NOTICE } from './auto-grade-privacy-copy';
 
   interface Props {
     /** The composition root's use-cases. `settings` is a read and a
@@ -33,6 +34,8 @@
       apply(pending: PendingImport): Promise<Result<void>>;
     };
     onPresetChange: (preset: WidthPreset) => void;
+    onAutoGradeChange: (enabled: boolean) => void;
+    onStrokeOrderHintsChange: (enabled: boolean) => void;
     onSources: () => void;
     /** Fresh ink surface for the try pad, one per Settings mount -- the
      * composition root injects the factory the same way it does for the
@@ -45,7 +48,7 @@
     onModalChange?: (open: boolean) => void;
   }
 
-  const { settings, backup, onPresetChange, onSources, onModalChange, inkSurfaceFactory }: Props = $props();
+  const { settings, backup, onPresetChange, onAutoGradeChange, onStrokeOrderHintsChange, onSources, onModalChange, inkSurfaceFactory }: Props = $props();
 
   const PRESETS: Array<{ value: WidthPreset; label: string; hint: string }> = [
     { value: 'subtle', label: 'Subtle', hint: 'Even line, slight taper' },
@@ -67,6 +70,9 @@
   let lastRead = $state<Settings | null>(null);
   let preset = $state<WidthPreset>(DEFAULT_SETTINGS.widthPreset);
   let idleTimeoutMs = $state<number>(DEFAULT_SETTINGS.idleTimeoutMs);
+  let autoGradeEnabled = $state(DEFAULT_SETTINGS.autoGradeEnabled);
+  let strokeOrderHintsEnabled = $state(DEFAULT_SETTINGS.strokeOrderHintsEnabled);
+  let gradingNote = $state<string | null>(null);
   // The one-time boot read can fail before either control has a baseline --
   // shown once, globally, since neither toggle is usable yet either way.
   let readNote = $state<string | null>(null);
@@ -160,6 +166,8 @@
         lastRead = result.value;
         preset = result.value.widthPreset;
         idleTimeoutMs = result.value.idleTimeoutMs;
+        autoGradeEnabled = result.value.autoGradeEnabled;
+        strokeOrderHintsEnabled = result.value.strokeOrderHintsEnabled;
       } else {
         // Render, but inert: with no known baseline there is nothing safe to
         // write back, so the toggles show their defaults and save nothing
@@ -231,6 +239,24 @@
     await persist({ idleTimeoutMs: next }, 'Failed to save idle-close threshold:', (message) => {
       idleNote = message;
     });
+  }
+
+  async function chooseAutoGrade(event: Event): Promise<void> {
+    if (!lastRead) return;
+    const next = (event.currentTarget as HTMLInputElement).checked;
+    autoGradeEnabled = next;
+    gradingNote = null;
+    onAutoGradeChange(next);
+    await persist({ autoGradeEnabled: next }, 'Failed to save online grading preference:', (message) => { gradingNote = message; });
+  }
+
+  async function chooseStrokeHints(event: Event): Promise<void> {
+    if (!lastRead) return;
+    const next = (event.currentTarget as HTMLInputElement).checked;
+    strokeOrderHintsEnabled = next;
+    gradingNote = null;
+    onStrokeOrderHintsChange(next);
+    await persist({ strokeOrderHintsEnabled: next }, 'Failed to save stroke-order hint preference:', (message) => { gradingNote = message; });
   }
 
   async function runExport(): Promise<void> {
@@ -381,6 +407,23 @@
     </section>
 
     <section class="setting-section">
+      <h2 class="heading">Kana grading</h2>
+      <p class="body">Online grading is optional and applies only to hiragana and katakana. Kanji stay self-graded. Online grading needs the Worker service; manual self-grading remains available if it is offline.</p>
+      {#if loaded}
+        <label class="preference">
+          <input type="checkbox" checked={autoGradeEnabled} disabled={!lastRead} onchange={(event) => void chooseAutoGrade(event)} />
+          <span>Use online kana grading</span>
+        </label>
+        <label class="preference">
+          <input type="checkbox" checked={strokeOrderHintsEnabled} disabled={!lastRead} onchange={(event) => void chooseStrokeHints(event)} />
+          <span>Show local stroke-order hints</span>
+        </label>
+      {/if}
+      <p class="body privacy-copy">{AUTO_GRADE_PRIVACY_NOTICE}</p>
+      {#if gradingNote}<p class="note" role="status" aria-live="polite">{gradingNote}</p>{/if}
+    </section>
+
+    <section class="setting-section">
     <h2 class="heading">Idle close</h2>
     <p class="body">Close a session after you leave it untouched for this long.</p>
 
@@ -454,7 +497,7 @@
 
     <section class="setting-section">
       <h2 class="heading">Sources</h2>
-      <p class="body">Acknowledgments and licenses for the kanji data.</p>
+      <p class="body">Acknowledgments and licenses for kanji and kana reference data, plus online grading privacy.</p>
       <button type="button" class="text-action" onclick={onSources}>View data sources</button>
     </section>
 </ScreenShell>
@@ -553,6 +596,18 @@
     color: var(--color-ink-muted);
     line-height: 1.5;
   }
+
+  .preference {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    min-height: 44px;
+    font-family: var(--font-body);
+    color: var(--color-ink);
+  }
+
+  .preference input { width: 1.15rem; height: 1.15rem; accent-color: var(--color-accent-deep); }
+  .privacy-copy { max-width: 72ch; font-size: 0.9rem; }
 
   .pill-group {
     display: flex;

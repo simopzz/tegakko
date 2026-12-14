@@ -11,7 +11,7 @@
 import type { Card } from '../../domain/cards';
 import type { Scope } from '../../domain/scope';
 import type { Stroke } from '../../domain/ink';
-import type { Attempt, SelfGrade } from '../../domain/attempt';
+import type { Attempt, AutoGradeChoice, AutoGradeEvaluation, SelfGrade } from '../../domain/attempt';
 import type { Tally } from '../../domain/tally';
 import type { Result } from '../../domain/result';
 import type { AttemptRepository } from '../../ports/attempt-repository';
@@ -51,6 +51,8 @@ export interface GradeInput {
   /** The first post-Clear stroke's start, same clock as `promptShownAt`;
    * `undefined` through a reveal-from-blank grade. */
   firstStrokeStartedAt: number | undefined;
+  autoGrade?: AutoGradeEvaluation;
+  autoGradeChoice?: AutoGradeChoice;
 }
 
 function toErrResult(error: unknown): Result<void> {
@@ -209,7 +211,7 @@ export class DrillSession {
    * the card's new cumulative tally for the toast on Missed, `null` on
    * Correct. */
   recordGrade(input: GradeInput): number | null {
-    const { card, grade, strokes, revealed, promptShownAt, firstStrokeStartedAt } = input;
+    const { card, grade, strokes, revealed, promptShownAt, firstStrokeStartedAt, autoGrade, autoGradeChoice } = input;
     const gradedAt = performance.now();
     const totalTimeMs = gradedAt - promptShownAt;
     const timeToFirstStrokeMs =
@@ -225,6 +227,18 @@ export class DrillSession {
       revealUsed: revealed,
       selfGrade: grade,
       strokes,
+      ...(autoGrade ? {
+        autoGrade: {
+          verdict: autoGrade.verdict,
+          strokeOrder: autoGrade.strokeOrder,
+          evaluator: {
+            provider: autoGrade.evaluator.provider,
+            model: autoGrade.evaluator.model,
+            version: autoGrade.evaluator.version,
+          },
+        },
+      } : {}),
+      ...(autoGradeChoice ? { autoGradeChoice } : {}),
     };
     this.thisSessionAttempts.push(attempt);
     this.lastGrade = { cardId: card.cardId, grade };

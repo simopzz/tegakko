@@ -10,10 +10,16 @@ export interface Settings {
   widthPreset: WidthPreset;
   idleTimeoutMs: number;
   penCheckShown: boolean;
+  autoGradeEnabled: boolean;
+  strokeOrderHintsEnabled: boolean;
+  autoGradePrivacyAccepted: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   widthPreset: 'expressive',
   idleTimeoutMs: 300_000,
   penCheckShown: false,
+  autoGradeEnabled: false,
+  strokeOrderHintsEnabled: true,
+  autoGradePrivacyAccepted: false,
 };

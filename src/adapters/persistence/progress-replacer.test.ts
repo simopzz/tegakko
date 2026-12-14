@@ -38,7 +38,10 @@ function session(id: string): Session {
   };
 }
 
-const SETTINGS: Settings = { widthPreset: 'calligraphy', idleTimeoutMs: 120_000, penCheckShown: true };
+const SETTINGS: Settings = {
+  widthPreset: 'calligraphy', idleTimeoutMs: 120_000, penCheckShown: true,
+  autoGradeEnabled: false, strokeOrderHintsEnabled: true, autoGradePrivacyAccepted: false,
+};
 
 async function seed(): Promise<void> {
   await new IdbTallyRepository().increment('い:hiragana');

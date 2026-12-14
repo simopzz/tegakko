@@ -53,6 +53,9 @@ export function fakeInkSurface(): FakeInkSurface {
     setCellCount(count: number) {
       surface.cellCounts.push(count);
     },
+    renderForGrading() {
+      return 'data:image/png;base64,AA==';
+    },
     landStroke(overrides = {}) {
       const startedAt = performance.now();
       const stroke: Stroke = {

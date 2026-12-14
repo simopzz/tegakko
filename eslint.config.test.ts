@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { Linter, RuleTester } from 'eslint';
@@ -6,6 +7,7 @@ import importPlugin from 'eslint-plugin-import-x';
 import eslintConfig, {
   adapterZones,
   domainPurityZones,
+  workerZones,
   boundaryResolverSettings,
 } from './eslint.config.js';
 
@@ -22,7 +24,7 @@ const abs = (relativePath: string): string => path.resolve(import.meta.dirname, 
 // rejects a disallowed import. It uses the *real* zone arrays, so a
 // regression in the config (e.g. a dropped trailing `/**` silently turning a
 // zone into a no-op) fails this test.
-const zones = [...adapterZones, ...domainPurityZones];
+const zones = [...adapterZones, ...domainPurityZones, ...workerZones];
 
 // eslint-plugin-import-x's `no-restricted-paths` rule is typed against its
 // own rule-creator generic, which isn't directly assignable to the
@@ -74,6 +76,13 @@ describe('eslint.config.js hexagonal boundary zones', () => {
           code: "import '../adapters/persistence/db';",
           options: [{ zones }],
         },
+        {
+          // The Worker may share pure domain code with the app
+          // (docs/adr/0006-grading-worker-deployment-surface.md).
+          filename: abs('src/worker.ts'),
+          code: "import './domain/cards';",
+          options: [{ zones }],
+        },
       ],
       invalid: [
         {
@@ -82,6 +91,14 @@ describe('eslint.config.js hexagonal boundary zones', () => {
           // actually exercised (all other fixtures here import .ts files).
           filename: abs('src/adapters/persistence/tally-repository.ts'),
           code: "import '../ui/ScopePicker.svelte';",
+          options: [{ zones }],
+          errors: [{ messageId: 'zone' }],
+        },
+        {
+          // auto-grade/ -> ink/: sibling-adapter import from the newest
+          // adapter zone.
+          filename: abs('src/adapters/auto-grade/worker-auto-grader.ts'),
+          code: "import '../ink/canvas-ink-surface';",
           options: [{ zones }],
           errors: [{ messageId: 'zone' }],
         },
@@ -119,8 +136,27 @@ describe('eslint.config.js hexagonal boundary zones', () => {
           options: [{ zones }],
           errors: [{ messageId: 'zone' }],
         },
+        // The Worker reaches nothing but domain/: one fixture per `from`
+        // entry, so narrowing any single entry fails here.
+        ...['./adapters/persistence/db', './app/main', './ports/tally-repository'].map((target) => ({
+          filename: abs('src/worker.ts'),
+          code: `import '${target}';`,
+          options: [{ zones }],
+          errors: [{ messageId: 'zone' }],
+        })),
       ],
     });
+  });
+
+  // A zone is per directory, so a new adapter is unguarded until someone
+  // remembers to add one. This makes forgetting fail instead.
+  it('has a zone for every adapter directory', () => {
+    const adapters = readdirSync(abs('src/adapters'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => `./src/adapters/${entry.name}`);
+    const targets = adapterZones.map((zone) => zone.target);
+
+    expect(adapters.filter((adapter) => !targets.includes(adapter))).toEqual([]);
   });
 
   // The RuleTester checks above hand the rule and zones straight to
@@ -161,6 +197,9 @@ describe('eslint.config.js hexagonal boundary zones', () => {
     // check above silently. These fill that gap.
     expect(violations('src/adapters/ui/screens.ts', "import '../persistence/db';")).toHaveLength(1);
     expect(
+      violations('src/adapters/auto-grade/worker-auto-grader.ts', "import '../ink/canvas-ink-surface';"),
+    ).toHaveLength(1);
+    expect(
       violations('src/adapters/persistence/tally-repository.ts', "import './db';"),
     ).toHaveLength(0);
     expect(
@@ -181,5 +220,10 @@ describe('eslint.config.js hexagonal boundary zones', () => {
     expect(
       violations('src/ports/Thing.svelte', "<script>\n  import '../app/main';\n</script>\n"),
     ).toHaveLength(1);
+
+    // The Worker sits outside the four layers, so its own `files` entry is
+    // what routes it to the rule.
+    expect(violations('src/worker.ts', "import './adapters/persistence/db';")).toHaveLength(1);
+    expect(violations('src/worker.ts', "import './domain/cards';")).toHaveLength(0);
   });
 });

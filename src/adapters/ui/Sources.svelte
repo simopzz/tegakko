@@ -1,5 +1,8 @@
 <script lang="ts">
   import ScreenShell from './ScreenShell.svelte';
+  // The notice the learner accepts before the first online check, shown here
+  // verbatim so the two texts cannot drift.
+  import { AUTO_GRADE_PRIVACY_NOTICE } from './auto-grade-privacy-copy';
 </script>
 
 <ScreenShell bookmark="Data sources">
@@ -32,6 +35,32 @@
     <ul class="links">
       <li><a href="https://github.com/Bluskyo/JLPT_Vocabulary#readme">Repository mirror and source attribution</a></li>
     </ul>
+  </section>
+
+  <section class="source-section" aria-labelledby="kana-strokes-title">
+    <h2 class="section-title" id="kana-strokes-title">Kana stroke-order references</h2>
+    <p class="body">
+      Local stroke-order hints use median centerlines extracted from the Japanese kana SVG files in
+      animCJK, © 2016–2026 FM-SH. Only the centerlines for the kana practised in tegakko are
+      included, and they are used for advisory stroke hints; they never decide whether an attempt
+      is correct.
+    </p>
+    <p class="body">
+      The kana SVG files are distributed under the GNU Lesser General Public License version 3 or,
+      at your option, any later version (LGPL-3.0-or-later). As that license permits, tegakko
+      distributes the extracted centerlines under GPL-3.0-only.
+    </p>
+    <ul class="links">
+      <li><a href="https://github.com/parsimonhi/animCJK/tree/5bcfadee2ecdea8f87bea22fef6985017b116191/svgsJaKana">animCJK kana SVG files</a></li>
+      <li><a href="https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt">animCJK license and attribution terms</a></li>
+      <li><a href="https://www.gnu.org/licenses/lgpl-3.0.html">GNU LGPL v3</a></li>
+    </ul>
+  </section>
+
+  <section class="source-section" aria-labelledby="grading-privacy-title">
+    <h2 class="section-title" id="grading-privacy-title">Online grading privacy</h2>
+    <p class="body">{AUTO_GRADE_PRIVACY_NOTICE}</p>
+    <p class="body">Online grading is off by default and can be turned off in Settings.</p>
   </section>
 
   <section class="source-section" aria-labelledby="project-title">

@@ -22,6 +22,8 @@
   --color-missed-bg: #f3dfd0;
   --color-missed-fg: #68432f;
   --color-grid-guide: #c9d6bf;
+  --color-modal-scrim: rgba(32, 30, 29, 0.38);
+  --color-dialog-shadow: rgb(0 0 0 / 18%);
 
   /* Component aliases keep stateful UI adapters on the same semantic roles. */
   --color-surface-card: var(--color-paper);

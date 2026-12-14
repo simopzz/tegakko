@@ -41,4 +41,7 @@ export interface InkSurface {
    * character of the prompt's grapheme. The grid redraws; before `mount`
    * this only stores the count, and the first draw uses it. */
   setCellCount(count: number): void;
+  /** Render the supplied grid-relative ink on a plain background for the
+   * opt-in kana grading request. The adapter owns rasterization details. */
+  renderForGrading(strokes: readonly Stroke[], cellCount: number): string;
 }

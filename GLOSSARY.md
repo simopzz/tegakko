@@ -50,6 +50,18 @@ _Avoid_: Answer, try
 The learner's own correct/incorrect judgement of an attempt.
 _Avoid_: Score, mark
 
+**Auto-grade**:
+An optional, overridable judgement of kana ink that evaluates grapheme accuracy and offers a separate stroke-order hint.
+_Avoid_: Score (the learner's Self-grade remains the result used by the app)
+
+**Evaluation choice**:
+Whether the learner accepted an Auto-grade, overrode it, or graded manually after an unclear or unavailable check.
+_Avoid_: Override (ambiguous without saying what was overridden)
+
+**Stroke-order hint**:
+A local comparison between the learner's ordered strokes and licensed kana median centerlines; advisory only and never a pass/fail condition.
+_Avoid_: Stroke-order grade
+
 **Reveal**:
 Showing the card's grapheme next to the learner's ink before grading, without grading it.
 _Avoid_: Hint, peek

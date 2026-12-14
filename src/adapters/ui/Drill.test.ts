@@ -68,6 +68,9 @@ function fakeInkSurface(): InkSurface & {
     setCellCount(count: number) {
       surface.cellCounts.push(count);
     },
+    renderForGrading() {
+      return 'data:image/png;base64,AA==';
+    },
     onStrokeComplete(next: (stroke: Stroke, timing: StrokeTiming) => void) {
       cb = next;
     },
