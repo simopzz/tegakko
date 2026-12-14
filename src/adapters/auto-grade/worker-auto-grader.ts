@@ -12,7 +12,9 @@ interface WorkerReply {
 
 const VERDICTS: readonly AutoGradeVerdict[] = ['match', 'mismatch', 'unclear'];
 export class WorkerAutoGrader implements AutoGrader {
-  constructor(private readonly request: typeof fetch = fetch) {}
+  // Wrapped, not stored bare: `this.request(...)` would call fetch with the
+  // grader as `this`, which browsers reject as an illegal invocation.
+  constructor(private readonly request: typeof fetch = (input, init) => fetch(input, init)) {}
 
   async grade(grapheme: string, imageDataUrl: string): Promise<Result<AutoGradeResult>> {
     try {
