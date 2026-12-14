@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Stroke } from './ink';
+import { KANA_CARDS } from './kana-cards';
 import { KANA_REFERENCE_STROKES } from './kana-reference-strokes';
 import {
   evaluateStrokeOrder,
@@ -19,6 +20,38 @@ function trace(paths: readonly (readonly [number, number])[][], cells: number): 
 
 function referenceInk(grapheme: string): Stroke[] {
   return trace(expectedStrokePaths(grapheme)!, [...grapheme].length);
+}
+
+/** A seeded uniform draw in [-1, 1), so a wobbled trace is the same on
+ * every run. */
+function seededRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 16807) % 2147483647;
+    return (state / 2147483647) * 2 - 1;
+  };
+}
+
+/** A learner's realistic, imperfect trace of `grapheme`: each stroke shifted
+ * by up to ±0.05 cell and each point jittered by up to ±0.03 cell more. */
+function wobbledInk(grapheme: string, random: () => number): Stroke[] {
+  const paths = expectedStrokePaths(grapheme)!.map((path) => {
+    const shiftX = random() * 0.05;
+    const shiftY = random() * 0.05;
+    return path.map(([x, y]) => [x + shiftX + random() * 0.03, y + shiftY + random() * 0.03] as [number, number]);
+  });
+  return trace(paths, [...grapheme].length);
+}
+
+const CATALOG_KANA = [...new Set(KANA_CARDS.map((card) => card.grapheme))];
+
+/** `ink` with pen strokes `strokeNumber` and `strokeNumber + 1` (1-based)
+ * written in each other's place. */
+function swapped(ink: Stroke[], strokeNumber: number): Stroke[] {
+  const result = [...ink];
+  const [first, second] = [strokeNumber - 1, strokeNumber];
+  [result[first], result[second]] = [result[second]!, result[first]!];
+  return result;
 }
 
 describe('evaluateStrokeOrder', () => {
@@ -42,6 +75,31 @@ describe('evaluateStrokeOrder', () => {
     expect(evaluateStrokeOrder(grapheme, referenceInk(grapheme))).toBe('match');
   });
 
+  it('matches every kana in the catalog traced exactly', () => {
+    expect(CATALOG_KANA).toHaveLength(208);
+    const mismatched = CATALOG_KANA.filter((grapheme) => evaluateStrokeOrder(grapheme, referenceInk(grapheme)) !== 'match');
+    expect(mismatched).toEqual([]);
+  });
+
+  it('matches every kana in the catalog traced with a realistic wobble', () => {
+    const random = seededRandom(1);
+    const mismatched = CATALOG_KANA.flatMap((grapheme) => Array.from({ length: 5 }, () => grapheme))
+      .filter((grapheme) => evaluateStrokeOrder(grapheme, wobbledInk(grapheme, random)) !== 'match');
+    expect(mismatched).toEqual([]);
+  });
+
+  // These swaps leave the ink almost unchanged (two identical dakuten ticks,
+  // two short bars of a half-size ョ), so rejecting them would also reject wobble.
+  it.each([
+    ['が', 4],
+    ['ぎ', 5],
+    ['ず', 3],
+    ['キョ', 4],
+    ['キョ', 5],
+  ])('accepts %s with near-identical strokes %i and the next one swapped', (grapheme, stroke) => {
+    expect(evaluateStrokeOrder(grapheme, swapped(referenceInk(grapheme), stroke))).toBe('match');
+  });
+
   it('rejects the right strokes written upside down', () => {
     const flipped = referenceInk('あ').map((stroke) => ({
       ...stroke,
@@ -52,6 +110,21 @@ describe('evaluateStrokeOrder', () => {
 
   it('rejects the right strokes written in reverse order', () => {
     expect(evaluateStrokeOrder('き', referenceInk('き').reverse())).toBe('mismatch');
+  });
+
+  // One wrong stroke must not be diluted by the right strokes around it:
+  // a grapheme with more strokes must not be more forgiving.
+  it.each([
+    ['き', 1],
+    ['き', 2],
+    ['な', 1],
+    ['ネ', 3],
+    ['が', 1],
+    ['ぎゃ', 1],
+    ['キ', 1],
+    ['キャ', 4],
+  ])('rejects %s with stroke %i and the next one swapped', (grapheme, stroke) => {
+    expect(evaluateStrokeOrder(grapheme, swapped(referenceInk(grapheme), stroke))).toBe('mismatch');
   });
 });
 

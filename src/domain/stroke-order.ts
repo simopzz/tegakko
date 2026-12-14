@@ -67,6 +67,11 @@ export function expectedStrokePaths(grapheme: string): [number, number][][] | nu
   return paths;
 }
 
+/** How far, in cells, one pen stroke may sit from its own reference stroke:
+ * above realistic wobble, below any neighbour swap but near-identical ones
+ * (dakuten, half-size ョ), per a sweep of the kana catalog. */
+const STROKE_TOLERANCE = 0.12;
+
 /** Compares pen strokes to the licensed kana median centerlines. It is an
  * advisory signal only; callers must keep it separate from the self-grade. */
 export function evaluateStrokeOrder(grapheme: string, strokes: readonly Stroke[]): StrokeOrderVerdict {
@@ -75,16 +80,15 @@ export function evaluateStrokeOrder(grapheme: string, strokes: readonly Stroke[]
   if (!expected) return 'unavailable';
   if (strokes.length !== expected.length) return 'mismatch';
   // Ink is row-relative (0..1 across the row); stretch x into cell units so
-  // the tolerance below is a fraction of one cell on both axes.
+  // the tolerance is a fraction of one cell on both axes.
   const cells = [...grapheme].length;
-  const averageDistance = strokes.reduce(
-    (sum, stroke, index) => sum + orderedDistance(
-      stroke.points.map((point) => ({ ...point, x: point.x * cells })),
-      expected[index]!,
-    ),
-    0,
-  ) / strokes.length;
-  return averageDistance <= 0.12 ? 'match' : 'mismatch';
+  // Each stroke is judged on its own: an average over all strokes would let
+  // the right strokes dilute one in the wrong place.
+  const withinTolerance = strokes.every((stroke, index) => orderedDistance(
+    stroke.points.map((point) => ({ ...point, x: point.x * cells })),
+    expected[index]!,
+  ) <= STROKE_TOLERANCE);
+  return withinTolerance ? 'match' : 'mismatch';
 }
 
 /** The learner's pen-stroke count for a grapheme, or null without
